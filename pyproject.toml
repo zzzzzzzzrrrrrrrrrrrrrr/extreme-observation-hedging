@@ -38,3 +38,35 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["finance_data*", "hedging*"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+preview = false
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = false
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+precision = 2
+
+[tool.coverage.json]
+output = "reports/coverage/coverage.json"

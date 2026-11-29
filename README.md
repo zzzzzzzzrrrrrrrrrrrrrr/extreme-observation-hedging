@@ -9,6 +9,7 @@ hedge, and the losses from reacting too much or too little.
 src/finance_data/   Provider configuration, connections, and requests
 src/hedging/        Research code, including cohort selection
 tests/              Project tests
+scripts/            Shared development checks
 docs/               Data access and working research design
 notebooks/          Executable research sources
 data/               Local inputs and prepared data (ignored)
@@ -78,7 +79,7 @@ version changes need investigation before proceeding. After accepting the plan:
 ```bash
 uv sync --locked
 uv run --locked python -c "import sys; print(sys.executable); print(sys.version)"
-uv run --locked python -B -m unittest discover -s tests -v
+uv run --locked --no-sync python scripts/check.py
 ```
 
 `--locked` rejects a missing or stale lockfile instead of updating it implicitly.
@@ -115,6 +116,65 @@ Select the environment's interpreter as the notebook kernel. Launching
 `sys.executable` inside the notebook to confirm its kernel. Quarto is installed
 separately and is not managed by the Python lockfile. Dependency checks and tests
 do not establish the validity of research results.
+
+## Local quality checks
+
+After the initial synchronization, run the shared check entry point from the
+repository root with the project environment selected:
+
+```bash
+uv run --locked --no-sync python scripts/check.py
+```
+
+Use this same command for local development and future CI. Git and uv must be
+available on `PATH`; Ruff, pytest, and pytest-cov are installed by the default
+`dev` group.
+`--no-sync` prevents the launch command from changing the environment before it
+is checked. The script uses the running Python interpreter and checks that
+environment, without creating another virtual environment or fixing files.
+If synchronization is needed, review `uv sync --locked --dry-run` and synchronize
+explicitly before running checks again.
+
+The entry point runs these checks and reports each result:
+
+- **Ruff lint:** basic import and Python errors using `E4`, `E7`, `E9`, and `F`.
+- **Ruff format check:** consistency with the configured Python formatting.
+- **pytest:** local behavioral tests, supporting existing `unittest.TestCase`
+  tests and ordinary pytest test functions. Provider tests use fake or mocked
+  clients rather than live data requests.
+- **Coverage:** line and branch coverage of tracked Python source under `src/`,
+  including Python subprocesses started by tests. The terminal report lists
+  uncovered lines and branch destinations. A machine-readable report with
+  separate line and branch totals is written to `reports/coverage/coverage.json`.
+  No minimum coverage threshold is enforced.
+- **Dependency consistency:** `uv lock --check` verifies TOML/lock agreement,
+  `uv sync --locked --check` verifies the installed environment against the lock,
+  and `uv pip check` checks installed dependency compatibility.
+
+Python files come from `git ls-files`; the entry point also checks itself.
+Tests are selected from tracked `tests/**/test*.py` files, including files directly
+under `tests/`. New files join the checks when added to Git; other untracked
+research files are excluded. Changes in tracked working files are checked even
+before they are staged. Name new test files `test_xxx.py`. The selected files are
+passed explicitly to pytest; an empty list fails before pytest starts, and
+collecting no tests also fails. A missing tool or any failed check produces a nonzero
+exit code, and a failed check does not prevent the remaining checks from running.
+Missing prerequisites for selecting files cause an immediate failure.
+
+Coverage uses that same Git file list to select source files. Tests, scripts,
+dependencies, and untracked research modules are outside the coverage scope;
+tracked source files that no test executes still appear with zero coverage.
+An empty tracked source list also fails. The entry point combines the settings
+in `pyproject.toml` with this source list in a temporary coverage configuration,
+uses fresh temporary measurement data, and removes both after the checks.
+The JSON report is regenerated on each successful reporting step and is ignored
+by Git under `reports/`. After a failed reporting step, any existing JSON report
+may be from an earlier run. Always check the command's exit status. Local and
+future CI runs must use the shared entry point to retain this scope.
+
+These checks establish local software behavior and environment consistency;
+they do not validate research assumptions or empirical results. Format changes
+and lint fixes remain explicit development actions rather than check side effects.
 
 ## Data and credentials
 

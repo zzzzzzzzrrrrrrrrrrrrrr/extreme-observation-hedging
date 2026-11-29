@@ -219,9 +219,10 @@ adapter and lifecycle.
 Run the test command in the [README](../README.md) using the selected project
 environment.
 
-These standard-library `unittest` tests use substitute clients; pytest is not
-required. They check configuration, lifecycle, and dispatch, not real login,
-data entitlements, returned records, or extraction at scale.
+These `unittest.TestCase` tests run through pytest in the shared check entry
+point. They use substitute clients to check configuration, lifecycle, and
+dispatch, not real login, data entitlements, returned records, or extraction
+at scale.
 
 For a live check, record the date, provider, request bounds, estimated cost when
 applicable, and observed response. A successful request establishes access only
