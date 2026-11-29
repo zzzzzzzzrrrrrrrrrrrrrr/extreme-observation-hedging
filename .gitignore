@@ -24,6 +24,7 @@ __pycache__/
 # Notebook and report working files.
 .ipynb_checkpoints/
 .quarto/
+*.quarto_ipynb
 _freeze/
 
 # Operating-system metadata.

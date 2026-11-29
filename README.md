@@ -7,18 +7,30 @@ hedge, and the losses from reacting too much or too little.
 
 ```text
 src/finance_data/   Provider configuration, connections, and requests
-src/hedging/        Research code; currently path utilities
-tests/             Interface and path checks
-docs/data-access.md Provider usage and limitations
-data/              Local inputs and prepared data; ignored by Git
+src/hedging/        Research code, including cohort selection
+tests/              Project tests
+docs/               Data access and working research design
+notebooks/          Executable research sources
+data/               Local inputs and prepared data (ignored)
+reports/            Local rendered output (ignored)
 ```
 
-Provider adapters and path utilities are implemented. Research data preparation,
-hedge models, simulation, and evaluation remain to be implemented. Add those
-modules as the work proceeds. This directory is the repository root: its
-contents, including `src/` and this README, appear directly on GitHub. Add
-`notebooks/` for research experiments and `reports/` for local rendered output
-when needed. Personal submissions and their sources stay outside the checkout.
+The current code covers provider access, return-panel preparation, fixed-cohort
+selection and coverage checks, and an early exponentially weighted regression
+baseline with return-based hedge comparisons. That baseline does not yet
+implement the proposed shrinkage specification or a full share-level trading
+ledger.
+
+The [working research design](docs/research-design.md) specifies the next stage:
+calibrate simulations from real development data, train shared state-probability
+and conditional-beta-mean models, and apply their predictions to hedge decisions
+on real histories. It separates hedge targets from actual trading and evaluates
+risk, turnover and costs on held-out data. This simulation-trained pipeline is a
+design to implement and validate, not an existing end-to-end result.
+
+Use that document for the sample, model inputs and outputs, execution timing,
+validation choices and final evaluation. Keep personal submissions and private
+working materials out of shared version control.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the team workflow and
 [AGENTS.md](AGENTS.md) for coding-agent instructions.
@@ -96,6 +108,19 @@ external directory. Data and credentials are excluded from the public
 repository. A clone needs its own authorized inputs and access configuration.
 
 ## Research reports
+
+From the checkout root, with the selected research environment active and the
+local `cohort_2005_ciz` extract present, replay the formation draw and audit
+follow-up coverage through 2025.
+
+```bash
+quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
+```
+
+The coverage report reads the formation snapshot, history, study returns and
+both saved cohort copies. Open `reports/cohort-coverage.html` for the aggregate
+tables. The formation-date stock list is in `cohort_2005_ciz/cohort.parquet`
+under the data directory.
 
 Keep shared analysis sources in `notebooks/` and generate reports from those
 sources with Quarto, installed separately. Set `QUARTO_PYTHON` if needed to
