@@ -8,7 +8,15 @@ from .lseg import LSEGAdapter
 from .wrds import WRDSAdapter
 
 __all__ = [
-    "DataAccess", "Settings", "WRDSConfig", "LSEGConfig", "DatabentoConfig",
-    "WRDSAdapter", "LSEGAdapter", "DatabentoAdapter", "ConfigurationError",
-    "DataAccessError", "UnsupportedOperationError",
+    "DataAccess",
+    "Settings",
+    "WRDSConfig",
+    "LSEGConfig",
+    "DatabentoConfig",
+    "WRDSAdapter",
+    "LSEGAdapter",
+    "DatabentoAdapter",
+    "ConfigurationError",
+    "DataAccessError",
+    "UnsupportedOperationError",
 ]

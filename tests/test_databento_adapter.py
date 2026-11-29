@@ -8,7 +8,11 @@ from unittest.mock import Mock, patch
 
 from finance_data.config import DatabentoConfig
 from finance_data.databento import DatabentoAdapter
-from finance_data.errors import ConfigurationError, DataAccessError, UnsupportedOperationError
+from finance_data.errors import (
+    ConfigurationError,
+    DataAccessError,
+    UnsupportedOperationError,
+)
 
 
 def fake_client(*, public_close: bool = True) -> SimpleNamespace:
@@ -81,7 +85,9 @@ class DatabentoAdapterTests(unittest.TestCase):
     def test_cost_estimate_does_not_submit_or_download(self) -> None:
         native = fake_client()
         with DatabentoAdapter(client=native) as adapter:
-            result = adapter.get_cost(dataset="TEST.DATASET", schema="trades", start="2025-01-02")
+            result = adapter.get_cost(
+                dataset="TEST.DATASET", schema="trades", start="2025-01-02"
+            )
         self.assertEqual(result, 0.42)
         native.metadata.get_cost.assert_called_once_with(
             dataset="TEST.DATASET", schema="trades", start="2025-01-02"
@@ -94,16 +100,24 @@ class DatabentoAdapterTests(unittest.TestCase):
         native = fake_client()
         with DatabentoAdapter(client=native) as adapter:
             submitted = adapter.submit_job(
-                dataset="TEST.DATASET", symbols=["TEST"], schema="trades", start="2025-01-02"
+                dataset="TEST.DATASET",
+                symbols=["TEST"],
+                schema="trades",
+                start="2025-01-02",
             )
             native.batch.download.assert_not_called()
             downloaded = adapter.download("job-id", output_dir="output")
         self.assertIs(submitted, native.batch.submit_job.return_value)
         self.assertIs(downloaded, native.batch.download.return_value)
         native.batch.submit_job.assert_called_once_with(
-            dataset="TEST.DATASET", symbols=["TEST"], schema="trades", start="2025-01-02"
+            dataset="TEST.DATASET",
+            symbols=["TEST"],
+            schema="trades",
+            start="2025-01-02",
         )
-        native.batch.download.assert_called_once_with(job_id="job-id", output_dir="output")
+        native.batch.download.assert_called_once_with(
+            job_id="job-id", output_dir="output"
+        )
 
     def test_call_preserves_positional_arguments_and_symbology_result(self) -> None:
         native = fake_client()
@@ -122,13 +136,25 @@ class DatabentoAdapterTests(unittest.TestCase):
         native = fake_client()
         native.metadata.not_a_method = 1
         invalid = (
-            "", "metadata", "metadata.", ".get_cost", "metadata..get_cost",
-            "metadata.get_cost.__call__", "metadata._private", "_metadata.get_cost",
-            "unknown.get_cost", "metadata.missing", "metadata.not_a_method", None,
+            "",
+            "metadata",
+            "metadata.",
+            ".get_cost",
+            "metadata..get_cost",
+            "metadata.get_cost.__call__",
+            "metadata._private",
+            "_metadata.get_cost",
+            "unknown.get_cost",
+            "metadata.missing",
+            "metadata.not_a_method",
+            None,
         )
         with DatabentoAdapter(client=native) as adapter:
             for operation in invalid:
-                with self.subTest(operation=operation), self.assertRaises(UnsupportedOperationError):
+                with (
+                    self.subTest(operation=operation),
+                    self.assertRaises(UnsupportedOperationError),
+                ):
                     adapter.call(operation)
         native.metadata.get_cost.assert_not_called()
 
@@ -152,13 +178,17 @@ class DatabentoAdapterTests(unittest.TestCase):
         native = fake_client()
         with patch("databento.Historical", return_value=native) as historical:
             with DatabentoAdapter(
-                DatabentoConfig(api_key="unit-test-key", gateway="https://example.invalid")
+                DatabentoConfig(
+                    api_key="unit-test-key", gateway="https://example.invalid"
+                )
             ):
                 historical.assert_called_once_with(
                     key="unit-test-key", gateway="https://example.invalid"
                 )
 
-    def test_failure_closes_owned_client_and_retains_error_without_disclosing_message(self) -> None:
+    def test_failure_closes_owned_client_and_retains_error_without_disclosing_message(
+        self,
+    ) -> None:
         native = fake_client()
         failure = RuntimeError("test private provider details")
         native.timeseries.get_range.side_effect = failure

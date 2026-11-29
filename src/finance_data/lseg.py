@@ -38,9 +38,11 @@ class LSEGAdapter(ManagedAdapter):
     def _create_client(self):
         sdk = self._get_sdk()
         kwargs = {}
-        for key, value in (("name", self.config.session_name),
-                           ("app_key", self.config.app_key),
-                           ("config_name", self.config.config_name)):
+        for key, value in (
+            ("name", self.config.session_name),
+            ("app_key", self.config.app_key),
+            ("config_name", self.config.config_name),
+        ):
             if value is not None:
                 kwargs[key] = value
         with _DEFAULT_SESSION_LOCK:
@@ -107,12 +109,24 @@ class LSEGAdapter(ManagedAdapter):
         APIs require their own lifecycle and are not dispatched here.
         """
         if not isinstance(operation, str):
-            raise UnsupportedOperationError("LSEG operation must be a public method path.")
+            raise UnsupportedOperationError(
+                "LSEG operation must be a public method path."
+            )
         parts = operation.split(".")
-        if (not parts or any(not p.isidentifier() or p.startswith("_") for p in parts)
-                or parts[0] not in {"get_data", "get_history", "news", "discovery",
-                                    "dates_and_calendars", "tradefeedr"}
-                or any("stream" in p or p.endswith("_async") for p in parts)):
+        if (
+            not parts
+            or any(not p.isidentifier() or p.startswith("_") for p in parts)
+            or parts[0]
+            not in {
+                "get_data",
+                "get_history",
+                "news",
+                "discovery",
+                "dates_and_calendars",
+                "tradefeedr",
+            }
+            or any("stream" in p or p.endswith("_async") for p in parts)
+        ):
             raise UnsupportedOperationError("Unsupported LSEG synchronous operation.")
         with self._using_default() as sdk:
             function = sdk
@@ -120,7 +134,9 @@ class LSEGAdapter(ManagedAdapter):
                 for part in parts:
                     function = getattr(function, part)
             except AttributeError:
-                raise UnsupportedOperationError("LSEG operation is unavailable in this SDK.") from None
+                raise UnsupportedOperationError(
+                    "LSEG operation is unavailable in this SDK."
+                ) from None
             if not callable(function):
                 raise UnsupportedOperationError("LSEG operation is not callable.")
             return self._invoke(operation, function, *args, **kwargs)
@@ -135,7 +151,9 @@ class LSEGAdapter(ManagedAdapter):
         """Execute any SDK content/delivery Definition accepting get_data(session=...)."""
         session = self.session
         if "session" in kwargs:
-            raise ValueError("The adapter supplies the session; omit the session argument.")
+            raise ValueError(
+                "The adapter supplies the session; omit the session argument."
+            )
         get_data = getattr(definition, "get_data", None)
         if not callable(get_data):
             raise UnsupportedOperationError("Pass a Definition with a get_data method.")

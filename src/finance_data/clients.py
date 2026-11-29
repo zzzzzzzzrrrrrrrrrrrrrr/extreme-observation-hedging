@@ -11,7 +11,11 @@ class DataAccess:
         self.settings = settings if settings is not None else Settings.from_env()
         self.wrds = wrds if wrds is not None else WRDSAdapter(self.settings.wrds)
         self.lseg = lseg if lseg is not None else LSEGAdapter(self.settings.lseg)
-        self.databento = databento if databento is not None else DatabentoAdapter(self.settings.databento)
+        self.databento = (
+            databento
+            if databento is not None
+            else DatabentoAdapter(self.settings.databento)
+        )
 
     def close(self):
         errors = []
@@ -21,7 +25,9 @@ class DataAccess:
             except Exception as error:
                 errors.append(error)
         if errors:
-            raise ExceptionGroup("One or more data connections could not be closed.", errors)
+            raise ExceptionGroup(
+                "One or more data connections could not be closed.", errors
+            )
 
     def __enter__(self):
         # Each provider is opened explicitly, so unavailable providers do not

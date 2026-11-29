@@ -22,7 +22,9 @@ class ManagedAdapter:
     def client(self):
         """The native client. Requires explicit open() or context entry first."""
         if not self.is_open:
-            raise RuntimeError(f"{self.provider}: open the adapter before accessing its client.")
+            raise RuntimeError(
+                f"{self.provider}: open the adapter before accessing its client."
+            )
         return self._client
 
     def _invoke(self, operation, function, *args, **kwargs):
@@ -41,7 +43,9 @@ class ManagedAdapter:
                 factory = self._client_factory or self._create_client
                 self._client = self._invoke("open", factory)
                 if self._client is None:
-                    raise ConfigurationError("A client factory must return a usable client.")
+                    raise ConfigurationError(
+                        "A client factory must return a usable client."
+                    )
         return self
 
     def close(self):
