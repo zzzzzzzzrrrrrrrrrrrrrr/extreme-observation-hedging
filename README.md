@@ -37,59 +37,84 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the team workflow and
 
 ## Installation
 
-The shared default interpreter version is Python 3.12.14, recorded in
-`.python-version`. Select and activate the intended environment; its location
-is a contributor's choice. Confirm its executable and version before installing.
-From the repository root:
+Use uv project management with `pyproject.toml` and `uv.lock`. The TOML declares
+the complete research environment's direct dependencies, including tools kept
+for future work; the lockfile records exact direct and transitive versions.
+The full environment is included by default, without extras or dependency-group
+flags. Keep both files under version control.
+
+The shared default interpreter is Python 3.12.14, recorded in `.python-version`;
+`pyproject.toml` permits Python 3.12.x. The version file selects a Python version,
+not an environment directory. Choose the environment location before running
+project commands from the repository root.
+
+uv defaults to `.venv` inside the checkout. To reuse an existing environment
+elsewhere, set `UV_PROJECT_ENVIRONMENT` in your terminal, replacing this example
+with that environment's absolute directory:
 
 ```bash
-python -c "import sys; print(sys.executable); print(sys.version)"
-uv pip install --python python --editable '.[research,report]'
-python -B -m unittest discover -s tests -v
+export UV_PROJECT_ENVIRONMENT=/absolute/path/to/existing/.venv
+test -x "$UV_PROJECT_ENVIRONMENT/bin/python"
 ```
 
-These commands use uv's pip interface with an explicitly selected interpreter.
-An absolute executable path can replace `python` after `--python`.
-`pyproject.toml` permits Python 3.12.x; `.python-version` supplies the default
-version request for tools that read it. The file does not select an environment
-directory or override an explicitly chosen interpreter.
-`uv run` and `uv sync` use a separate project-environment workflow and are not
-substitutes for these commands.
+Keep this setting local; do not put a personal path in shared configuration.
+It applies to the current terminal session and must be set again in a new one
+before using `uv add`, `uv remove`, `uv sync`, or `uv run`.
+Activating an environment alone does not select it for uv project operations.
+Confirm that the directory exists when reusing it: uv can create an environment
+at a missing target path. See uv's [environment-path documentation](https://docs.astral.sh/uv/concepts/projects/config/#project-environment-path).
 
-`pyproject.toml` declares project dependencies and Python compatibility.
-`requirements.txt` is an optional pinned snapshot of a validated Python 3.12.14
-Linux environment, including additional workspace tools. To use that snapshot
-instead, replace the installation command with:
+Check the lockfile and preview synchronization before changing the environment:
 
 ```bash
-uv pip install --python python -r requirements.txt
-uv pip install --python python --no-deps --editable .
+uv lock --check
+uv sync --locked --dry-run
 ```
 
-If the selected environment already contains the required dependencies, only
-the second command is needed to register the checkout. Editable installation
-makes `finance_data` and `hedging` importable without notebook path edits.
-Select the same interpreter as the notebook kernel. Windows and macOS have not
-been tested end to end.
-
-To update an existing environment after pulling a revised snapshot, select the
-same interpreter and preview the changes before installing:
+Review the selected Python, environment path, and package changes. `uv sync`
+removes packages outside the default dependency set, so unexpected removals or
+version changes need investigation before proceeding. After accepting the plan:
 
 ```bash
-uv pip install --python python -r requirements.txt --dry-run
-uv pip install --python python -r requirements.txt
-uv pip check --python python
-python -B -m unittest discover -s tests -v
+uv sync --locked
+uv run --locked python -c "import sys; print(sys.executable); print(sys.version)"
+uv run --locked python -B -m unittest discover -s tests -v
 ```
 
-No environment deletion or new clone is needed. Git updates the files, not the
-installed packages. Installation adds missing packages and aligns differing
-versions with the pins; unrelated packages remain installed. Use `pip install`
-rather than `pip sync` for a shared environment, since synchronization removes
-packages absent from the snapshot. The snapshot includes CVXPY and its solvers
-as optimization tools; the current provider adapters do not require them.
-Version pins and these checks verify the present setup, not compatibility with
-arbitrary future dependency or research-code changes.
+`--locked` rejects a missing or stale lockfile instead of updating it implicitly.
+`uv run` can synchronize the environment before launching a command; complete
+the preview and approval step before using it during a migration. The project
+is installed in editable mode, so `finance_data` and `hedging` remain importable
+from `src/` without notebook path edits.
+
+For an intentional dependency change, use `uv add PACKAGE` or `uv remove PACKAGE`.
+These commands normally update the TOML, lockfile, and environment. To review
+the installation plan first, use one of the following forms with a real package
+name, then repeat the lock check, dry-run, synchronization, and tests above:
+
+```bash
+uv add --no-sync PACKAGE
+uv remove --no-sync PACKAGE
+```
+
+The two commands illustrate separate operations. `--no-sync` updates dependency
+records without installing or uninstalling packages. Removing a declaration can
+also remove transitive dependencies; lack of a current code import is not by
+itself a reason to remove a research tool. Review the TOML and lockfile together
+when dependencies change. Do not use ad hoc `uv pip install` commands to maintain
+the managed environment.
+
+`requirements.txt` retains the original package pins as a historical migration
+baseline. It is not an installation source and must not be updated alongside
+dependency changes; `pyproject.toml` and `uv.lock` are the maintained dependency
+records. Other platforms may select different platform-specific entries from
+the same lockfile; Windows and macOS have not been tested end to end.
+
+Select the environment's interpreter as the notebook kernel. Launching
+`uv run --locked jupyter lab` uses the selected project environment; check
+`sys.executable` inside the notebook to confirm its kernel. Quarto is installed
+separately and is not managed by the Python lockfile. Dependency checks and tests
+do not establish the validity of research results.
 
 ## Data and credentials
 
@@ -109,12 +134,12 @@ repository. A clone needs its own authorized inputs and access configuration.
 
 ## Research reports
 
-From the checkout root, with the selected research environment active and the
-local `cohort_2005_ciz` extract present, replay the formation draw and audit
-follow-up coverage through 2025.
+From the checkout root, with the project environment selected as described under
+Installation and the local `cohort_2005_ciz` extract present, replay the formation
+draw and audit follow-up coverage through 2025.
 
 ```bash
-quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
+uv run --locked quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
 ```
 
 The coverage report reads the formation snapshot, history, study returns and

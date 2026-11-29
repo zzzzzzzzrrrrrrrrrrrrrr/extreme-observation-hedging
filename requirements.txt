@@ -1,7 +1,7 @@
-# Pinned snapshot of a validated Python 3.12.14 Linux environment, including workspace tools.
-# Project dependencies and Python compatibility are declared in pyproject.toml.
-# Install into your selected environment: uv pip install --python /path/to/python -r requirements.txt
-# Versions validated on Linux; installers resolve additional platform-specific dependencies.
+# Historical snapshot of the validated Python 3.12.14 Linux environment.
+# Retained only as the pre-migration comparison baseline; do not update these pins.
+# Manage dependencies with pyproject.toml and uv.lock; see README.md.
+# Package records below preserve the original snapshot.
 anyio==4.15.1
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.1.0
