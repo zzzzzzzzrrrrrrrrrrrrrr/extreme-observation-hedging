@@ -126,7 +126,7 @@ repository root with the project environment selected:
 uv run --locked --no-sync python scripts/check.py
 ```
 
-Use this same command for local development and future CI. Git and uv must be
+Use this same command for local development and CI. Git and uv must be
 available on `PATH`; Ruff, pytest, and pytest-cov are installed by the default
 `dev` group.
 `--no-sync` prevents the launch command from changing the environment before it
@@ -170,11 +170,43 @@ uses fresh temporary measurement data, and removes both after the checks.
 The JSON report is regenerated on each successful reporting step and is ignored
 by Git under `reports/`. After a failed reporting step, any existing JSON report
 may be from an earlier run. Always check the command's exit status. Local and
-future CI runs must use the shared entry point to retain this scope.
+CI runs must use the shared entry point to retain this scope.
 
 These checks establish local software behavior and environment consistency;
 they do not validate research assumptions or empirical results. Format changes
 and lint fixes remain explicit development actions rather than check side effects.
+
+## Continuous integration
+
+[The CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests
+targeting `main`. Its `Local quality checks` job uses a fresh GitHub-hosted
+Ubuntu 24.04 runner, uv 0.13.1, and the Python version in `.python-version`.
+It creates the runner's `.venv` with `uv sync --locked`, then executes the same
+`uv run --locked --no-sync python scripts/check.py` command used locally.
+Pull request runs use checkout's default merge reference to check the proposed
+integration. Only committed files reach the runner; private data, credentials,
+and untracked research files are not required.
+
+The workflow pins the official checkout, Astral setup-uv, and upload-artifact
+Actions to release commit SHAs. It grants only `contents: read`, disables
+checkout credential persistence, and limits the job to 20 minutes. New runs
+cancel older runs for the same event and branch or pull request; push and pull
+request runs have separate concurrency groups. Dependency downloads are cached
+through setup-uv using `uv.lock`, `pyproject.toml`, and `.python-version`; the
+virtual environment is recreated and synchronized on every run.
+
+All checks remain mandatory, with no coverage threshold. Bash's `pipefail`
+keeps a failing check command's exit status while `tee` saves its output.
+GitHub's Actions tab retains step logs under the repository's retention policy.
+After the check step, successful and failed runs upload the check log and any
+generated coverage JSON as the `quality-reports` artifact, retained for 14 days.
+Runs that stop before checking have only the available GitHub step logs;
+cancelled runs may not upload artifacts.
+
+Open the workflow run's `Local quality checks` job to inspect each step and
+download `quality-reports` from the run summary. Workflow success does not itself
+make CI a required merge check; branch protection and rulesets are configured
+separately.
 
 ## Data and credentials
 
