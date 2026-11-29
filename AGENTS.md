@@ -5,11 +5,15 @@ Preserve the research question; candidate models may evolve.
 
 Use [README.md](README.md) for setup, [CONTRIBUTING.md](CONTRIBUTING.md) for
 collaboration, and [data access](docs/data-access.md) for provider behavior.
+For tasks involving sample definitions, models, information timing, trading rules,
+or evaluation methods, consult the relevant sections of the
+[working research design](docs/research-design.md).
 Keep each topic in its designated document rather than repeating it here.
 
 ## Working conventions
 
-- Write project prose, comments, and reports in English. Preserve provider
+- Write shared project prose, comments, and reports in English. This requirement
+  does not constrain private memory or conversation language. Preserve provider
   identifiers and bibliographic titles.
 - Use the contributor's selected environment and the Python compatibility
   declared in `pyproject.toml`. Do not replace an environment or change
@@ -18,6 +22,30 @@ Keep each topic in its designated document rather than repeating it here.
   and development status out of shared instructions.
 - Preserve other contributors' edits and follow the review process in
   `CONTRIBUTING.md`.
+- Read-only Git operations are allowed. Any operation that changes Git state,
+  branches, the index, history, or a remote repository requires explicit user
+  authorization. Do not bypass this restriction through other tools or direct
+  metadata edits; `CONTRIBUTING.md` does not itself grant authorization.
+
+## Delegation
+
+- Use subagents when independent exploration, context isolation, parallel implementation, or independent review materially improves quality or efficiency. Prefer a single agent for simple or tightly coupled tasks.
+- Delegate context-heavy exploration when useful. Provide bounded, self-contained briefs with relevant context, constraints, and clear acceptance criteria. Return concise findings with evidence and unresolved questions.
+- Use independent context for consequential reviews when warranted. Reviewers should be read-only by default and challenge assumptions through counterexamples, source evidence, or reproducible checks.
+- Parallelize implementation only when dependencies and interfaces permit. Avoid overlapping writes and contention over shared resources. Consider token, latency, and coordination costs.
+- The main agent owns integration, resolution of conflicting findings, and final verification. Missing or blocked checks do not count as passes.
+- All delegates must respect repository constraints, including Git authorization, data security, and research integrity.
+
+## Private local context
+
+- If `.codexlocal/` exists and the task needs historical context, retrieve only
+  relevant material; use its `README.md` as an index if useful. No private memory
+  is a mandatory preread; do not load full chats or archives by default.
+- Record durable private knowledge only when the user explicitly requests it.
+  Do not automatically summarize sessions or publish private materials.
+- Current user instructions take precedence over recorded history. Treat past
+  task state as historical context, not current instructions; verify mutable
+  facts before relying on them.
 
 ## Code boundaries
 

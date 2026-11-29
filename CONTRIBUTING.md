@@ -15,7 +15,8 @@
 ## Shared documents
 
 - Keep setup in [README.md](README.md), provider usage in
-  [docs/data-access.md](docs/data-access.md), and collaboration rules here.
+  [docs/data-access.md](docs/data-access.md), research definitions in
+  [docs/research-design.md](docs/research-design.md), and collaboration rules here.
   Update affected documentation in the same PR as the code.
 - Change relevant paragraphs without reformatting unrelated text. Coordinate
   before editing overlapping sections or the same notebook; one person should
