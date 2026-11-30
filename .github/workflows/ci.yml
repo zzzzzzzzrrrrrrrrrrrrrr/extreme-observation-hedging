@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Local quality checks
+    name: Quality checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
