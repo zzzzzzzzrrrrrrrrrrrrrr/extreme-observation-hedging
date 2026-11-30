@@ -11,7 +11,11 @@ from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
 from finance_data.config import WRDSConfig
-from finance_data.errors import ConfigurationError, DataAccessError, UnsupportedOperationError
+from finance_data.errors import (
+    ConfigurationError,
+    DataAccessError,
+    UnsupportedOperationError,
+)
 from finance_data.wrds import WRDSAdapter
 
 
@@ -35,9 +39,10 @@ class ChunkIterator:
 
 class WRDSAdapterTests(unittest.TestCase):
     def test_no_connection_or_query_on_construction(self):
-        with patch("finance_data.wrds.create_engine") as engine, patch(
-            "finance_data.wrds.pd.read_sql_query"
-        ) as read:
+        with (
+            patch("finance_data.wrds.create_engine") as engine,
+            patch("finance_data.wrds.pd.read_sql_query") as read,
+        ):
             WRDSAdapter(WRDSConfig(username="example", password="unused"))
             engine.assert_not_called()
             read.assert_not_called()
@@ -47,9 +52,10 @@ class WRDSAdapterTests(unittest.TestCase):
         statement = text("SELECT * FROM example WHERE identifier = :identifier")
         params = {"identifier": 7}
         expected = pd.DataFrame({"identifier": [7]})
-        with WRDSAdapter(client=client) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query", return_value=expected
-        ) as read:
+        with (
+            WRDSAdapter(client=client) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query", return_value=expected) as read,
+        ):
             result = adapter.query(statement, params=params, parse_dates=["date"])
             self.assertIs(result, expected)
             read.assert_called_once_with(
@@ -60,9 +66,10 @@ class WRDSAdapterTests(unittest.TestCase):
     def test_raw_driver_params_pass_through_and_call_dispatches(self):
         client = Mock()
         params = (7,)
-        with WRDSAdapter(client=client) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query"
-        ) as read:
+        with (
+            WRDSAdapter(client=client) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query") as read,
+        ):
             adapter.call("query", "SELECT %s", params=params)
             read.assert_called_once_with("SELECT %s", client, params=params)
             with self.assertRaises(UnsupportedOperationError):
@@ -79,23 +86,23 @@ class WRDSAdapterTests(unittest.TestCase):
         frame = pd.DataFrame({"x": [1]})
         iterator = ChunkIterator([frame])
         client = Mock()
-        with WRDSAdapter(client=client) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query", return_value=iterator
-        ) as read:
+        with (
+            WRDSAdapter(client=client) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator) as read,
+        ):
             chunks = adapter.iter_query("SELECT %s", params=(1,), chunksize=2)
             read.assert_not_called()
             result = list(chunks)
             self.assertIs(result[0], frame)
             self.assertTrue(iterator.closed)
-            read.assert_called_once_with(
-                "SELECT %s", client, params=(1,), chunksize=2
-            )
+            read.assert_called_once_with("SELECT %s", client, params=(1,), chunksize=2)
         client.close.assert_not_called()
 
     def test_chunk_iterator_closes_when_consumer_stops_early(self):
         iterator = ChunkIterator([pd.DataFrame({"x": [1]})] * 2)
-        with WRDSAdapter(client=Mock()) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query", return_value=iterator
+        with (
+            WRDSAdapter(client=Mock()) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator),
         ):
             chunks = adapter.iter_query("SELECT 1")
             next(chunks)
@@ -104,17 +111,19 @@ class WRDSAdapterTests(unittest.TestCase):
 
     def test_chunk_fetch_failure_closes_iterator(self):
         iterator = ChunkIterator(error=OSError("fake provider failure"))
-        with WRDSAdapter(client=Mock()) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query", return_value=iterator
+        with (
+            WRDSAdapter(client=Mock()) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator),
         ):
             with self.assertRaises(DataAccessError):
                 next(adapter.iter_query("SELECT 1"))
             self.assertTrue(iterator.closed)
 
     def test_invalid_chunk_sizes_are_rejected_before_query(self):
-        with WRDSAdapter(client=Mock()) as adapter, patch(
-            "finance_data.wrds.pd.read_sql_query"
-        ) as read:
+        with (
+            WRDSAdapter(client=Mock()) as adapter,
+            patch("finance_data.wrds.pd.read_sql_query") as read,
+        ):
             for value in (0, -1, True, 1.5, "2"):
                 with self.subTest(value=value), self.assertRaises(ValueError):
                     adapter.iter_query("SELECT 1", chunksize=value)
@@ -130,11 +139,12 @@ class WRDSAdapterTests(unittest.TestCase):
         )
         engine = Mock()
         client = engine.connect.return_value
-        with patch("finance_data.wrds.create_engine", return_value=engine) as create, patch(
-            "builtins.input", side_effect=AssertionError("Must never prompt")
-        ), patch("getpass.getpass", side_effect=AssertionError("Must never prompt")), patch(
-            "finance_data.wrds.pd.read_sql_query"
-        ) as read:
+        with (
+            patch("finance_data.wrds.create_engine", return_value=engine) as create,
+            patch("builtins.input", side_effect=AssertionError("Must never prompt")),
+            patch("getpass.getpass", side_effect=AssertionError("Must never prompt")),
+            patch("finance_data.wrds.pd.read_sql_query") as read,
+        ):
             with WRDSAdapter(config) as adapter:
                 self.assertIs(adapter.client, client)
                 read.assert_not_called()
@@ -161,9 +171,11 @@ class WRDSAdapterTests(unittest.TestCase):
     def test_failed_open_disposes_engine_without_prompt(self):
         engine = Mock()
         engine.connect.side_effect = OSError("fake connection failure")
-        with patch("finance_data.wrds.create_engine", return_value=engine), patch(
-            "builtins.input", side_effect=AssertionError("Must never prompt")
-        ), patch("getpass.getpass", side_effect=AssertionError("Must never prompt")):
+        with (
+            patch("finance_data.wrds.create_engine", return_value=engine),
+            patch("builtins.input", side_effect=AssertionError("Must never prompt")),
+            patch("getpass.getpass", side_effect=AssertionError("Must never prompt")),
+        ):
             with self.assertRaises(DataAccessError):
                 WRDSAdapter(WRDSConfig(username="example", password="unused")).open()
             engine.dispose.assert_called_once_with()
@@ -178,7 +190,9 @@ class WRDSAdapterTests(unittest.TestCase):
         engine = Mock()
         with patch("finance_data.wrds.create_engine", return_value=engine) as create:
             with WRDSAdapter(
-                WRDSConfig(username="example", password=None, passfile="/tmp/example.pgpass")
+                WRDSConfig(
+                    username="example", password=None, passfile="/tmp/example.pgpass"
+                )
             ):
                 self.assertIsNone(create.call_args.args[0].password)
 

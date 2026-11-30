@@ -39,7 +39,9 @@ class ResearchPathsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             selected = Path(directory) / "external-data"
             with patch.dict(os.environ, {"HEDGE_DATA_DIR": str(selected)}):
-                self.assertEqual(paths.data_root(start="/unrelated"), selected.resolve())
+                self.assertEqual(
+                    paths.data_root(start="/unrelated"), selected.resolve()
+                )
                 self.assertFalse(selected.exists())
             with patch.dict(os.environ, {"HEDGE_DATA_DIR": "relative/data"}):
                 with self.assertRaisesRegex(ValueError, "absolute"):

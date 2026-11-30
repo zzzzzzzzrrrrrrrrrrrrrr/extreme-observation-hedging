@@ -9,6 +9,7 @@ hedge, and the losses from reacting too much or too little.
 src/finance_data/   Provider configuration, connections, and requests
 src/hedging/        Research code, including cohort selection
 tests/              Project tests
+scripts/            Shared development checks
 docs/               Data access and working research design
 notebooks/          Executable research sources
 data/               Local inputs and prepared data (ignored)
@@ -37,59 +38,175 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the team workflow and
 
 ## Installation
 
-The shared default interpreter version is Python 3.12.14, recorded in
-`.python-version`. Select and activate the intended environment; its location
-is a contributor's choice. Confirm its executable and version before installing.
-From the repository root:
+Use uv project management with `pyproject.toml` and `uv.lock`. The TOML declares
+the complete research environment's direct dependencies, including tools kept
+for future work; the lockfile records exact direct and transitive versions.
+The full environment is included by default, without extras or dependency-group
+flags. Keep both files under version control.
+
+The shared default interpreter is Python 3.12.14, recorded in `.python-version`;
+`pyproject.toml` permits Python 3.12.x. The version file selects a Python version,
+not an environment directory. Choose the environment location before running
+project commands from the repository root.
+
+uv defaults to `.venv` inside the checkout. To reuse an existing environment
+elsewhere, set `UV_PROJECT_ENVIRONMENT` in your terminal, replacing this example
+with that environment's absolute directory:
 
 ```bash
-python -c "import sys; print(sys.executable); print(sys.version)"
-uv pip install --python python --editable '.[research,report]'
-python -B -m unittest discover -s tests -v
+export UV_PROJECT_ENVIRONMENT=/absolute/path/to/existing/.venv
+test -x "$UV_PROJECT_ENVIRONMENT/bin/python"
 ```
 
-These commands use uv's pip interface with an explicitly selected interpreter.
-An absolute executable path can replace `python` after `--python`.
-`pyproject.toml` permits Python 3.12.x; `.python-version` supplies the default
-version request for tools that read it. The file does not select an environment
-directory or override an explicitly chosen interpreter.
-`uv run` and `uv sync` use a separate project-environment workflow and are not
-substitutes for these commands.
+Keep this setting local; do not put a personal path in shared configuration.
+It applies to the current terminal session and must be set again in a new one
+before using `uv add`, `uv remove`, `uv sync`, or `uv run`.
+Activating an environment alone does not select it for uv project operations.
+Confirm that the directory exists when reusing it: uv can create an environment
+at a missing target path. See uv's [environment-path documentation](https://docs.astral.sh/uv/concepts/projects/config/#project-environment-path).
 
-`pyproject.toml` declares project dependencies and Python compatibility.
-`requirements.txt` is an optional pinned snapshot of a validated Python 3.12.14
-Linux environment, including additional workspace tools. To use that snapshot
-instead, replace the installation command with:
+Check the lockfile and preview synchronization before changing the environment:
 
 ```bash
-uv pip install --python python -r requirements.txt
-uv pip install --python python --no-deps --editable .
+uv lock --check
+uv sync --locked --dry-run
 ```
 
-If the selected environment already contains the required dependencies, only
-the second command is needed to register the checkout. Editable installation
-makes `finance_data` and `hedging` importable without notebook path edits.
-Select the same interpreter as the notebook kernel. Windows and macOS have not
-been tested end to end.
-
-To update an existing environment after pulling a revised snapshot, select the
-same interpreter and preview the changes before installing:
+Review the selected Python, environment path, and package changes. `uv sync`
+removes packages outside the default dependency set, so unexpected removals or
+version changes need investigation before proceeding. After accepting the plan:
 
 ```bash
-uv pip install --python python -r requirements.txt --dry-run
-uv pip install --python python -r requirements.txt
-uv pip check --python python
-python -B -m unittest discover -s tests -v
+uv sync --locked
+uv run --locked python -c "import sys; print(sys.executable); print(sys.version)"
+uv run --locked --no-sync python scripts/check.py
 ```
 
-No environment deletion or new clone is needed. Git updates the files, not the
-installed packages. Installation adds missing packages and aligns differing
-versions with the pins; unrelated packages remain installed. Use `pip install`
-rather than `pip sync` for a shared environment, since synchronization removes
-packages absent from the snapshot. The snapshot includes CVXPY and its solvers
-as optimization tools; the current provider adapters do not require them.
-Version pins and these checks verify the present setup, not compatibility with
-arbitrary future dependency or research-code changes.
+`--locked` rejects a missing or stale lockfile instead of updating it implicitly.
+`uv run` can synchronize the environment before launching a command; complete
+the preview and approval step before using it during a migration. The project
+is installed in editable mode, so `finance_data` and `hedging` remain importable
+from `src/` without notebook path edits.
+
+For an intentional dependency change, use `uv add PACKAGE` or `uv remove PACKAGE`.
+These commands normally update the TOML, lockfile, and environment. To review
+the installation plan first, use one of the following forms with a real package
+name, then repeat the lock check, dry-run, synchronization, and tests above:
+
+```bash
+uv add --no-sync PACKAGE
+uv remove --no-sync PACKAGE
+```
+
+The two commands illustrate separate operations. `--no-sync` updates dependency
+records without installing or uninstalling packages. Removing a declaration can
+also remove transitive dependencies; lack of a current code import is not by
+itself a reason to remove a research tool. Review the TOML and lockfile together
+when dependencies change. Do not use ad hoc `uv pip install` commands to maintain
+the managed environment.
+
+`requirements.txt` retains the original package pins as a historical migration
+baseline. It is not an installation source and must not be updated alongside
+dependency changes; `pyproject.toml` and `uv.lock` are the maintained dependency
+records. Other platforms may select different platform-specific entries from
+the same lockfile; Windows and macOS have not been tested end to end.
+
+Select the environment's interpreter as the notebook kernel. Launching
+`uv run --locked jupyter lab` uses the selected project environment; check
+`sys.executable` inside the notebook to confirm its kernel. Quarto is installed
+separately and is not managed by the Python lockfile. Dependency checks and tests
+do not establish the validity of research results.
+
+## Local quality checks
+
+After the initial synchronization, run the shared check entry point from the
+repository root with the project environment selected:
+
+```bash
+uv run --locked --no-sync python scripts/check.py
+```
+
+Use this same command for local development and CI. Git and uv must be
+available on `PATH`; Ruff, pytest, and pytest-cov are installed by the default
+`dev` group.
+`--no-sync` prevents the launch command from changing the environment before it
+is checked. The script uses the running Python interpreter and checks that
+environment, without creating another virtual environment or fixing files.
+If synchronization is needed, review `uv sync --locked --dry-run` and synchronize
+explicitly before running checks again.
+
+The entry point runs these checks and reports each result:
+
+- **Ruff lint:** basic import and Python errors using `E4`, `E7`, `E9`, and `F`.
+- **Ruff format check:** consistency with the configured Python formatting.
+- **pytest:** local behavioral tests, supporting existing `unittest.TestCase`
+  tests and ordinary pytest test functions. Provider tests use fake or mocked
+  clients rather than live data requests.
+- **Coverage:** line and branch coverage of tracked Python source under `src/`,
+  including Python subprocesses started by tests. The terminal report lists
+  uncovered lines and branch destinations. A machine-readable report with
+  separate line and branch totals is written to `reports/coverage/coverage.json`.
+  No minimum coverage threshold is enforced.
+- **Dependency consistency:** `uv lock --check` verifies TOML/lock agreement,
+  `uv sync --locked --check` verifies the installed environment against the lock,
+  and `uv pip check` checks installed dependency compatibility.
+
+Python files come from `git ls-files`; the entry point also checks itself.
+Tests are selected from tracked `tests/**/test*.py` files, including files directly
+under `tests/`. New files join the checks when added to Git; other untracked
+research files are excluded. Changes in tracked working files are checked even
+before they are staged. Name new test files `test_xxx.py`. The selected files are
+passed explicitly to pytest; an empty list fails before pytest starts, and
+collecting no tests also fails. A missing tool or any failed check produces a nonzero
+exit code, and a failed check does not prevent the remaining checks from running.
+Missing prerequisites for selecting files cause an immediate failure.
+
+Coverage uses that same Git file list to select source files. Tests, scripts,
+dependencies, and untracked research modules are outside the coverage scope;
+tracked source files that no test executes still appear with zero coverage.
+An empty tracked source list also fails. The entry point combines the settings
+in `pyproject.toml` with this source list in a temporary coverage configuration,
+uses fresh temporary measurement data, and removes both after the checks.
+The JSON report is regenerated on each successful reporting step and is ignored
+by Git under `reports/`. After a failed reporting step, any existing JSON report
+may be from an earlier run. Always check the command's exit status. Local and
+CI runs must use the shared entry point to retain this scope.
+
+These checks establish local software behavior and environment consistency;
+they do not validate research assumptions or empirical results. Format changes
+and lint fixes remain explicit development actions rather than check side effects.
+
+## Continuous integration
+
+[The CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests
+targeting `main`. Its `Local quality checks` job uses a fresh GitHub-hosted
+Ubuntu 24.04 runner, uv 0.13.1, and the Python version in `.python-version`.
+It creates the runner's `.venv` with `uv sync --locked`, then executes the same
+`uv run --locked --no-sync python scripts/check.py` command used locally.
+Pull request runs use checkout's default merge reference to check the proposed
+integration. Only committed files reach the runner; private data, credentials,
+and untracked research files are not required.
+
+The workflow pins the official checkout, Astral setup-uv, and upload-artifact
+Actions to release commit SHAs. It grants only `contents: read`, disables
+checkout credential persistence, and limits the job to 20 minutes. New runs
+cancel older runs for the same event and branch or pull request; push and pull
+request runs have separate concurrency groups. Dependency downloads are cached
+through setup-uv using `uv.lock`, `pyproject.toml`, and `.python-version`; the
+virtual environment is recreated and synchronized on every run.
+
+All checks remain mandatory, with no coverage threshold. Bash's `pipefail`
+keeps a failing check command's exit status while `tee` saves its output.
+GitHub's Actions tab retains step logs under the repository's retention policy.
+After the check step, successful and failed runs upload the check log and any
+generated coverage JSON as the `quality-reports` artifact, retained for 14 days.
+Runs that stop before checking have only the available GitHub step logs;
+cancelled runs may not upload artifacts.
+
+Open the workflow run's `Local quality checks` job to inspect each step and
+download `quality-reports` from the run summary. Workflow success does not itself
+make CI a required merge check; branch protection and rulesets are configured
+separately.
 
 ## Data and credentials
 
@@ -109,12 +226,12 @@ repository. A clone needs its own authorized inputs and access configuration.
 
 ## Research reports
 
-From the checkout root, with the selected research environment active and the
-local `cohort_2005_ciz` extract present, replay the formation draw and audit
-follow-up coverage through 2025.
+From the checkout root, with the project environment selected as described under
+Installation and the local `cohort_2005_ciz` extract present, replay the formation
+draw and audit follow-up coverage through 2025.
 
 ```bash
-quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
+uv run --locked quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
 ```
 
 The coverage report reads the formation snapshot, history, study returns and

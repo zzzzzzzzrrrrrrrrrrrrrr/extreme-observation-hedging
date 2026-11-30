@@ -122,7 +122,11 @@ class WRDSAdapter(ManagedAdapter):
         ``close()`` method when stopping early (``contextlib.closing`` is useful).
         This closes the pandas iterator; the adapter manages the connection.
         """
-        if isinstance(chunksize, bool) or not isinstance(chunksize, int) or chunksize <= 0:
+        if (
+            isinstance(chunksize, bool)
+            or not isinstance(chunksize, int)
+            or chunksize <= 0
+        ):
             raise ValueError("chunksize must be a positive integer.")
         # Validate lifecycle immediately without making a data request.
         self.client

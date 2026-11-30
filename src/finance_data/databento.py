@@ -32,7 +32,9 @@ class DatabentoAdapter(ManagedAdapter):
 
     def _create_client(self) -> Any:
         if not self.config.api_key:
-            raise ConfigurationError("Databento requires DATABENTO_API_KEY or an explicit api_key.")
+            raise ConfigurationError(
+                "Databento requires DATABENTO_API_KEY or an explicit api_key."
+            )
 
         import databento
 
@@ -56,7 +58,9 @@ class DatabentoAdapter(ManagedAdapter):
         ``client``. No pagination, polling, retry, or conversion is added here.
         """
         if not isinstance(operation, str):
-            raise UnsupportedOperationError("A Databento operation must be a namespace.method string.")
+            raise UnsupportedOperationError(
+                "A Databento operation must be a namespace.method string."
+            )
         parts = operation.split(".")
         if (
             len(parts) != 2
@@ -64,16 +68,22 @@ class DatabentoAdapter(ManagedAdapter):
             or not parts[1].isidentifier()
             or parts[1].startswith("_")
         ):
-            raise UnsupportedOperationError("Use one public Databento namespace.method operation.")
+            raise UnsupportedOperationError(
+                "Use one public Databento namespace.method operation."
+            )
 
         client = self.client
         try:
             namespace = getattr(client, parts[0])
             method = getattr(namespace, parts[1])
         except AttributeError:
-            raise UnsupportedOperationError("The Databento client does not support this operation.") from None
+            raise UnsupportedOperationError(
+                "The Databento client does not support this operation."
+            ) from None
         if not callable(method):
-            raise UnsupportedOperationError("The requested Databento attribute is not callable.")
+            raise UnsupportedOperationError(
+                "The requested Databento attribute is not callable."
+            )
         return self._invoke(operation, method, *args, **kwargs)
 
     def get_range(self, **kwargs: Any) -> Any:

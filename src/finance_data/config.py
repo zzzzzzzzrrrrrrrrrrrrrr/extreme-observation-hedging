@@ -13,7 +13,9 @@ def _values(env_file=None, environ=None):
     if env_file is not None:
         path = Path(env_file).expanduser()
         if not path.is_file():
-            raise ConfigurationError("The explicitly selected environment file does not exist.")
+            raise ConfigurationError(
+                "The explicitly selected environment file does not exist."
+            )
         from dotenv import dotenv_values
 
         values.update(dotenv_values(path, interpolate=False))
@@ -47,15 +49,23 @@ class WRDSConfig:
     passfile: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
-        for name, minimum, maximum in (("port", 1, 65535),
-                                       ("connect_timeout", 1, None),
-                                       ("statement_timeout_ms", 0, None)):
+        for name, minimum, maximum in (
+            ("port", 1, 65535),
+            ("connect_timeout", 1, None),
+            ("statement_timeout_ms", 0, None),
+        ):
             value = getattr(self, name)
             if name == "statement_timeout_ms" and value is None:
                 continue
-            if (isinstance(value, bool) or not isinstance(value, int)
-                    or value < minimum or (maximum is not None and value > maximum)):
-                raise ConfigurationError(f"WRDS {name} is outside its valid integer range.")
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < minimum
+                or (maximum is not None and value > maximum)
+            ):
+                raise ConfigurationError(
+                    f"WRDS {name} is outside its valid integer range."
+                )
 
     @classmethod
     def from_env(cls, env_file=None, *, environ: Mapping[str, str] | None = None):
@@ -66,8 +76,12 @@ class WRDSConfig:
             host=values.get("WRDS_HOST") or cls.host,
             port=_integer(values, "WRDS_PORT", cls.port),
             database=values.get("WRDS_DATABASE") or cls.database,
-            connect_timeout=_integer(values, "WRDS_CONNECT_TIMEOUT", cls.connect_timeout),
-            statement_timeout_ms=_integer(values, "WRDS_STATEMENT_TIMEOUT_MS", None, minimum=0),
+            connect_timeout=_integer(
+                values, "WRDS_CONNECT_TIMEOUT", cls.connect_timeout
+            ),
+            statement_timeout_ms=_integer(
+                values, "WRDS_STATEMENT_TIMEOUT_MS", None, minimum=0
+            ),
             sslmode=values.get("WRDS_SSLMODE") or cls.sslmode,
             passfile=values.get("WRDS_PASSFILE") or values.get("PGPASSFILE") or None,
         )

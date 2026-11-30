@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from finance_data import ConfigurationError, DataAccessError, LSEGAdapter, LSEGConfig
+from finance_data import DataAccessError, LSEGAdapter, LSEGConfig
 from finance_data.errors import UnsupportedOperationError
 
 
@@ -57,13 +57,23 @@ class LSEGTests(unittest.TestCase):
     def test_configuration_and_original_default_are_preserved(self):
         previous = FakeSession()
         sdk = FakeSDK(previous)
-        config = LSEGConfig(session_name="desktop.workspace", app_key="not-a-real-key",
-                            config_name="existing-config.json")
+        config = LSEGConfig(
+            session_name="desktop.workspace",
+            app_key="not-a-real-key",
+            config_name="existing-config.json",
+        )
         with LSEGAdapter(config, sdk=sdk) as adapter:
-            sdk.open_session.assert_called_once_with(name="desktop.workspace", app_key="not-a-real-key",
-                                                    config_name="existing-config.json")
+            sdk.open_session.assert_called_once_with(
+                name="desktop.workspace",
+                app_key="not-a-real-key",
+                config_name="existing-config.json",
+            )
             self.assertIs(sdk.current, previous)
-            params = {"universe": object(), "fields": object(), "parameters": {"custom": object()}}
+            params = {
+                "universe": object(),
+                "fields": object(),
+                "parameters": {"custom": object()},
+            }
             session, received = adapter.get_data(**params)
             self.assertIs(session, sdk.created)
             self.assertIs(received["parameters"], params["parameters"])
@@ -198,13 +208,25 @@ class LSEGTests(unittest.TestCase):
     def test_invalid_operations_do_not_reach_sdk(self):
         sdk = FakeSDK()
         with LSEGAdapter(sdk=sdk) as adapter:
-            for name in ("open_session", "close_session", "session.set_default", "__dict__",
-                         "news._private", "open_pricing_stream", "get_history.__call__"):
-                with self.subTest(operation=name), self.assertRaises(UnsupportedOperationError):
+            for name in (
+                "open_session",
+                "close_session",
+                "session.set_default",
+                "__dict__",
+                "news._private",
+                "open_pricing_stream",
+                "get_history.__call__",
+            ):
+                with (
+                    self.subTest(operation=name),
+                    self.assertRaises(UnsupportedOperationError),
+                ):
                     adapter.call(name)
             with self.assertRaises(UnsupportedOperationError):
                 adapter.request(object())
-            self.assertIs(adapter.call("news.get_headlines"), sdk.news.get_headlines.return_value)
+            self.assertIs(
+                adapter.call("news.get_headlines"), sdk.news.get_headlines.return_value
+            )
 
 
 if __name__ == "__main__":
