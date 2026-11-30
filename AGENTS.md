@@ -8,6 +8,8 @@ collaboration, and [data access](docs/data-access.md) for provider behavior.
 For tasks involving sample definitions, models, information timing, trading rules,
 or evaluation methods, consult the relevant sections of the
 [working research design](docs/research-design.md).
+For module boundaries, interfaces, dependencies, or changes to research artifacts,
+consult the [software architecture](docs/architecture.md).
 Keep each topic in its designated document rather than repeating it here.
 
 ## Working conventions
