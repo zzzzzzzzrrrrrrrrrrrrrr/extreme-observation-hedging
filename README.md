@@ -20,11 +20,16 @@ The data infrastructure loads the saved cohort and prepares point-in-time
 stock and market observations on a common trading calendar. It separates
 estimation inputs from trading and return-valuation facts. The
 [observation interfaces](docs/observations.md) cover real and synthetic inputs,
-bounded extraction and formation coverage. This milestone delivers the data
-layer and its contract tests. Reference estimation, simulation-trained models,
-execution and share-level accounting belong to later milestones.
+bounded extraction and formation coverage.
 
-The [working research design](docs/research-design.md) specifies the next stage:
+The [reference and simulation guide](docs/reference-simulation.md) runs a
+synthetic example through causal EW estimation and features, development-only
+simulator calibration, N/O/V/B path generation and family-grouped supervision
+at two and three sessions. The [model handoff](docs/model-handoff.md) defines common M3 inputs and forecast records with a synthetic acceptance fixture. The modules provide candidate calculations with
+explicit settings. Model fitting, real hedge decisions, execution and accounting
+belong to subsequent milestones.
+
+The [working research design](docs/research-design.md) specifies the full study:
 calibrate simulations from real development data, train shared state-probability
 and conditional-beta-mean models, and apply their predictions to hedge decisions
 on real histories. It separates hedge targets from actual trading and evaluates
@@ -144,7 +149,7 @@ The entry point runs these checks and reports each result:
 - **pytest:** local behavioral tests, supporting existing `unittest.TestCase`
   tests and ordinary pytest test functions. Provider tests use fake or mocked
   clients rather than live data requests.
-- **Coverage:** line and branch coverage of tracked Python source under `src/`,
+- **Coverage:** line and branch coverage of selected Python source under `src/`,
   including Python subprocesses started by tests. The terminal report lists
   uncovered lines and branch destinations. A machine-readable report with
   separate line and branch totals is written to `reports/coverage/coverage.json`.
@@ -153,20 +158,21 @@ The entry point runs these checks and reports each result:
   `uv sync --locked --check` verifies the installed environment against the lock,
   and `uv pip check` checks installed dependency compatibility.
 
-Python files come from `git ls-files`; the entry point also checks itself.
-Tests are selected from tracked `tests/**/test*.py` files, including files directly
-under `tests/`. New files join the checks when added to Git; other untracked
-research files are excluded. Changes in tracked working files are checked even
-before they are staged. Name new test files `test_xxx.py`. The selected files are
+The default scope uses Git-tracked Python files and the check script itself.
+For a pending milestone, append `--include` and the exact new source and test
+paths to the same command. For example, `--include src/hedging/reference.py
+tests/test_reference.py` adds both files to the selected scope. The script
+lists the additional paths. Tests come from selected `tests/**/test*.py`
+files, including files directly under `tests/`. The selected tests are
 passed explicitly to pytest; an empty list fails before pytest starts, and
 collecting no tests also fails. A missing tool or any failed check produces a nonzero
 exit code, and a failed check does not prevent the remaining checks from running.
 Missing prerequisites for selecting files cause an immediate failure.
 
-Coverage uses that same Git file list to select source files. Tests, scripts,
-dependencies, and untracked research modules are outside the coverage scope;
-tracked source files that no test executes still appear with zero coverage.
-An empty tracked source list also fails. The entry point combines the settings
+Coverage uses the same selected files under `src/`. Tests, scripts,
+dependencies and unselected research modules are outside the coverage scope;
+selected source files that no test executes still appear with zero coverage.
+An empty selected source list also fails. The entry point combines the settings
 in `pyproject.toml` with this source list in a temporary coverage configuration,
 uses fresh temporary measurement data, and removes both after the checks.
 The JSON report is regenerated on each successful reporting step and is ignored

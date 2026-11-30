@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+import hashlib
 from numbers import Integral, Real
 
 import numpy as np
@@ -25,6 +26,18 @@ class TradingCalendar:
         )
         if self._previous is not None and self._previous >= self._sessions[0]:
             raise ValueError("The previous close must precede the calendar")
+
+        # Hash canonical signed 64-bit values in order. The domain and
+        # predecessor markers keep integer labels distinct from date epochs
+        # and distinguish a preceding close from a first in-range close.
+        kind = "dates-ns" if self._dated else "integers"
+        has_previous = self._previous is not None
+        digest = hashlib.sha256(f"TradingCalendar/v1/{kind}/{has_previous}".encode())
+        ordered = self._sessions
+        if has_previous:
+            ordered = ordered.insert(0, self._previous)
+        digest.update(ordered.to_numpy(dtype="<i8").tobytes())
+        self._clock_id = digest.hexdigest()
 
     def _labels(self, values, name):
         labels = pd.Index(values)
@@ -58,6 +71,11 @@ class TradingCalendar:
     @property
     def sessions(self):
         return self._sessions.copy(deep=True)
+
+    @property
+    def clock_id(self):
+        """Identity of this complete ordered schedule, including its preceding close."""
+        return self._clock_id
 
     @property
     def previous_session(self):
@@ -244,6 +262,34 @@ class ObservationHistory:
     def market_id(self):
         """Identity of the supplied market series, if declared by its producer."""
         return self._market_id
+
+    def restrict(self, start, end):
+        """Hand off only facts for this inclusive interval released by its last close.
+
+        The preceding scheduled close identifies the first return interval. Its
+        return is outside the view. A later own-period release within the view
+        remains available to vintage queries at and after its release.
+        """
+        first, last = self.calendar.position(start), self.calendar.position(end)
+        if first > last:
+            raise ValueError("The first permitted session must precede or equal end")
+        sessions = self.calendar.sessions[first : last + 1]
+        clock = TradingCalendar(
+            sessions, previous_session=self.calendar.shift(sessions[0], -1)
+        )
+
+        def permitted(facts):
+            dates = facts.index.get_level_values("session")
+            keep = (dates >= sessions[0]) & (facts.available_at <= sessions[-1])
+            return facts.loc[keep].reset_index()
+
+        return ObservationHistory(
+            clock,
+            self.series_ids,
+            permitted(self._stock),
+            permitted(self._market),
+            market_id=self.market_id,
+        )
 
     def market_at_close(self, as_of):
         """Return one row per market session as known by the specified close."""

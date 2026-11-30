@@ -96,6 +96,37 @@ under a new identity. The simulator, evaluator and reporting code have no
 reason to invoke model training in response to a result. Imports have no
 provider, job-submission or output-writing side effects.
 
+### Public interfaces and dependency rules
+
+The ownership and direction rules in this section apply to production callers.
+The physical layout at the end is a proposal. Data flowing from calibration
+to generation requires a compatible calibration record. It does not require
+the generator to execute or eagerly import the calibrator.
+
+| Contract owner | Supported consumer interface | Allowed dependencies |
+| --- | --- | --- |
+| Provider access | The selected exports in `finance_data.__all__` | Adapter internals can share provider lifecycle code. Only research acquisition imports the provider package. Providers have no dependency on `hedging`. |
+| Preparation and observations | The documented `hedging.panel` preparation functions, `hedging.universe` cohort functions, and `hedging.observations` calendar, history and explicit pair selection | Acquisition and preparation interpret study inputs. Operational observation and calendar code stays independent of provider, model and simulation implementations. |
+| Reference and features | `hedging.reference` owns fit settings, sequential results and the named observable feature vocabulary | Reference consumes observations. Feature construction reuses the error already computed at the signal close. It has no access to simulation truth, training or execution. |
+| Simulation | `hedging.calibration` owns the development calibration record. `hedging.simulation` owns the paired generation, path manifest and training-side source stamps | Calibration consumes observations and reference output. Generation consumes the calibration record and constructs observable histories. Its type-only calibration import is allowed. Training-side feature production passes only history to the supplied feature function. |
+| Supervision | `hedging.samples` owns the frozen sample plan, split assignment, alignment and delivery reconciliation | It accepts declared features, truth and a shared trading calendar. It has no dependency on a concrete estimator, generator or model. Real inference has no dependency on supervision. |
+
+Use the documented module paths directly. The existing provider package
+exports serve several external callers. The `hedging` package initializer
+remains lightweight: importing its name gives callers no reason to load
+pandas, fitting or training code. Imported convenience names, underscore
+helpers, internal frames and simulator random streams carry no compatibility
+promise. The [observation guide](observations.md) and [supervision
+guide](reference-simulation.md) show the supported calls.
+
+Module owners may replace internal algorithms against the same contract.
+Changing the meaning of a key, unit, clock, availability, source boundary or
+accepted public interface requires an impact review and agreement before
+changing the baseline. Update producers, callers, guides and shared fixtures
+together and identify which research products require regeneration. A new
+module must declare its permitted imports. Model owners can share data
+contracts without importing another candidate's fitting implementation.
+
 ## Interface Contracts
 
 **Observations and reference state.** Identify the stock or simulated path,
@@ -138,6 +169,15 @@ The combination receives the last of these and matches mechanisms by identity.
 All methods identify the series, method, signal session and target session on
 their unclipped forecast. Fitted transformations accompany the model that
 needs them at inference.
+
+The [model handoff](model-handoff.md) specifies the records and hand-calculated
+examples for the three M3 owners. The classifier fit records its measured
+training prior. Probability calibration records its own effective source prior
+and checks first-stage alignment against the training prior. Prior adjustment
+reads the source from the calibrated artifact and records the target prior.
+Each direct head records its eligible training population and base prior by
+horizon. The [research protocol](research-design.md#effective-priors-and-probability-adjustment)
+defines the weights, support checks and transfer assumptions.
 
 **Instructions and account results.** An instruction identifies the strategy,
 instrument, formation close, valid execution close, target ratio and band.
@@ -254,9 +294,30 @@ Use synthetic inputs for integration on team branches and in CI. Follow the
 checkout's [verification instructions](../README.md) and
 [contribution process](../CONTRIBUTING.md#validation-and-data). Where the
 shared Local Quality Checks entry point is available, CI and developers run
-the same checks on tracked sources and tests. Check that new contract tests
+the same checks on their selected delivery sources and tests. Check that new contract tests
 are included. Contract tests check software compatibility. Data coverage,
 simulator adequacy and holdout performance require separate research evidence.
+
+### Fitness checks by failure mode
+
+| Check | Evidence provided |
+| --- | --- |
+| Static imports | Discover production modules under both roots, resolve project imports and check cycles, explicit allowed directions, type-only exceptions and named private imports. The historical pilot and baseline sit outside the production graph. |
+| Import-time behavior | Import each public research entry in a fresh interpreter against this checkout. Check loaded modules and block observable Python I/O side effects. |
+| Local contract and behavior | Use an independent clock, explicit windows, frozen path lives and a family map to reject lost sessions or paths, mixed versions and cross-role batches. Quiet-mechanism relabeling preserves observable keys, ordering and values. Changed future observations cannot change past features. |
+| Integration | Execute the shared synthetic example through production entry points and the checks in the [model handoff](model-handoff.md#shared-fixture). Apply the same hand oracles to each future candidate adapter. |
+| Research review | Review data permissions and vintages, matched effective priors, statistical assumptions and simulator adequacy separately. Reproducible local tests establish the measured software behavior. |
+
+The shared quality entry point accepts explicit new delivery files before
+they are tracked; see the [quality instructions](../README.md#local-quality-checks).
+If Import Linter is adopted later, candidate contracts include a forbidden
+transitive dependency from providers to research, a protected provider entry
+for research acquisition, and forbidden provider dependencies from offline
+research modules. Once separate model implementations exist, an independence
+contract can cover classifier and experts. The same idea applies to execution
+and ledger if they occupy separate modules. Function-level state ownership
+inside a shared module needs a behavioral check. Keep prospective M3/M4
+contracts out of the current module allowlist until their owners exist.
 
 ## Proposed Package Structure
 

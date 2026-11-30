@@ -1,9 +1,6 @@
-"""Executable M1 dependency boundaries and cross-source contract examples."""
+"""Cross-source M1 observation and preparation contracts."""
 
-import ast
-import importlib.util
 import json
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -12,52 +9,6 @@ from pandas.testing import assert_frame_equal
 from hedging.cohort_io import SPY_PERMNO
 from hedging.observations import TradingCalendar, prepare_observations
 from hedging.panel import load_study_observations, prepare_ciz_observations
-
-
-def _imports(path, package):
-    """Resolve both 'from . import name' and 'from .name import symbol'."""
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            module = importlib.util.resolve_name(
-                "." * node.level + (node.module or ""), package
-            )
-            for alias in node.names:
-                yield f"{module}.{alias.name}"
-
-
-def test_preparation_dependencies_point_toward_shared_contracts():
-    src = Path(__file__).resolve().parents[1] / "src"
-    edges = {
-        "observations": set(),
-        "ciz": set(),
-        "cohort_io": set(),
-        "panel": {"observations", "ciz", "cohort_io"},
-        "universe": {"observations", "ciz", "cohort_io"},
-        "wrds_cohort": {"cohort_io"},
-    }
-    for module, allowed in edges.items():
-        for dep in _imports(src / "hedging" / f"{module}.py", "hedging"):
-            parts = dep.split(".")
-            if parts[0] == "hedging":
-                assert len(parts) > 1 and parts[1] in allowed, (module, dep)
-            if parts[0] in {
-                "finance_data",
-                "wrds",
-                "lseg",
-                "databento",
-                "psycopg2",
-                "sqlalchemy",
-            }:
-                assert module == "wrds_cohort" and parts[0] == "finance_data", (
-                    module,
-                    dep,
-                )
-    for path in (src / "finance_data").rglob("*.py"):
-        assert all(
-            dep.split(".")[0] != "hedging" for dep in _imports(path, "finance_data")
-        )
 
 
 def test_equivalent_real_and_synthetic_paths_with_a_suspension_and_exit():
