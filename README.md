@@ -16,11 +16,13 @@ data/               Local inputs and prepared data (ignored)
 reports/            Local rendered output (ignored)
 ```
 
-The current code covers provider access, return-panel preparation, fixed-cohort
-selection and coverage checks, and an early exponentially weighted regression
-baseline with return-based hedge comparisons. That baseline does not yet
-implement the proposed shrinkage specification or a full share-level trading
-ledger.
+The data infrastructure loads the saved cohort and prepares point-in-time
+stock and market observations on a common trading calendar. It separates
+estimation inputs from trading and return-valuation facts. The
+[observation interfaces](docs/observations.md) cover real and synthetic inputs,
+bounded extraction and formation coverage. This milestone delivers the data
+layer and its contract tests. Reference estimation, simulation-trained models,
+execution and share-level accounting belong to later milestones.
 
 The [working research design](docs/research-design.md) specifies the next stage:
 calibrate simulations from real development data, train shared state-probability
@@ -227,16 +229,18 @@ repository. A clone needs its own authorized inputs and access configuration.
 ## Research reports
 
 From the checkout root, with the project environment selected as described under
-Installation and the local `cohort_2005_ciz` extract present, replay the formation
-draw and audit follow-up coverage through 2025.
+Installation and the local `cohort_2005_ciz` extract present, audit the saved
+membership against the formation snapshot and history, then check follow-up
+coverage through 2025.
 
 ```bash
 uv run --locked quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
 ```
 
 The coverage report reads the formation snapshot, history, study returns and
-both saved cohort copies. Open `reports/cohort-coverage.html` for the aggregate
-tables. The formation-date stock list is in `cohort_2005_ciz/cohort.parquet`
+both saved cohort copies. When the companion `selected_stocks_2005.csv` is
+present, it also checks the exact membership against that list. Open
+`reports/cohort-coverage.html` for the aggregate tables. The formation-date stock list is in `cohort_2005_ciz/cohort.parquet`
 under the data directory.
 
 Keep shared analysis sources in `notebooks/` and generate reports from those
