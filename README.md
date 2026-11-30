@@ -199,7 +199,7 @@ and lint fixes remain explicit development actions rather than check side effect
 ## Continuous integration
 
 [The CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests
-targeting `main`. Its `Local quality checks` job uses a fresh GitHub-hosted
+targeting `main`. Its `Quality checks` job uses a fresh GitHub-hosted
 Ubuntu 24.04 runner, uv 0.13.1, and the Python version in `.python-version`.
 It creates the runner's `.venv` with `uv sync --locked`, then executes the same
 `uv run --locked --no-sync python scripts/check.py` command used locally.
@@ -223,7 +223,7 @@ generated coverage JSON as the `quality-reports` artifact, retained for 14 days.
 Runs that stop before checking have only the available GitHub step logs;
 cancelled runs may not upload artifacts.
 
-Open the workflow run's `Local quality checks` job to inspect each step and
+Open the workflow run's `Quality checks` job to inspect each step and
 download `quality-reports` from the run summary. Workflow success does not itself
 make CI a required merge check; branch protection and rulesets are configured
 separately.
