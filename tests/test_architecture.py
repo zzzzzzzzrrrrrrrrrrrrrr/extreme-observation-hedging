@@ -25,6 +25,12 @@ ACQUISITION = f"{REAL_DATA}.wrds_cohort"
 GAUSSIAN = f"{SIM}.gaussian"
 CONTRACTS = f"{SIM}.contracts"
 CALIBRATION = f"{SIM}.calibration"
+MODELS = "hedging.models"
+PREDICTIONS = f"{MODELS}.contracts"
+FITS = f"{MODELS}.estimators"
+SUPERVISION = f"{MODELS}.training"
+PROBABILITIES = f"{MODELS}.probabilities"
+COMBINATION = f"{MODELS}.combination"
 PROVIDERS = {"wrds", "lseg", "databento", "psycopg2", "sqlalchemy"}
 
 # Assign each research module a responsibility. A new assembler, for example,
@@ -40,12 +46,18 @@ ROLES = (
     ({CALIBRATION}, {OBS, REF}),
     ({REAL_DATA}, {PANEL}),
     ({SIM}, {CONTRACTS, GAUSSIAN}),  # Gaussian is reachable only on legacy name lookup.
+    ({MODELS}, {PREDICTIONS}),
+    ({PREDICTIONS}, {REF, OBS, STATES}),
+    ({SUPERVISION}, {PREDICTIONS, REF, "hedging.samples"}),
+    ({FITS, PROBABILITIES, COMBINATION}, {PREDICTIONS, STATES}),
+    ({"hedging.decision"}, {PREDICTIONS}),
 )
 TYPE_ONLY = {(GAUSSIAN, CALIBRATION)}
 
 # These are independently published package APIs. Re-exports must be the
 # owner's objects, including their method/type identity.
 FACADE_OWNERS = {
+    MODELS: {PREDICTIONS: ["Experiment", "Signals"]},
     REAL_DATA: {
         PANEL: ["CizPreparation", "prepare_ciz_observations", "load_study_observations"]
     },
@@ -256,6 +268,22 @@ def test_static_dependencies_and_offline_closures(graphs):
     assert not {SIM, CONTRACTS, GAUSSIAN, CALIBRATION, "hedging.samples"} & _closure(
         REF, static
     )
+    for entry in (
+        MODELS,
+        PREDICTIONS,
+        FITS,
+        PROBABILITIES,
+        COMBINATION,
+        "hedging.decision",
+    ):
+        assert not {
+            SIM,
+            CONTRACTS,
+            GAUSSIAN,
+            SUPERVISION,
+            "hedging.samples",
+        } & _closure(entry, static, initializers=True)
+    assert not {FITS, PROBABILITIES} & _closure(COMBINATION, static)
 
 
 _IMPORT_PROBE = """

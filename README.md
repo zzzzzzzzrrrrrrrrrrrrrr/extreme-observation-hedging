@@ -10,8 +10,9 @@ src/finance_data_access/   Reusable provider configuration, connections and requ
 src/hedging/               Observations, mechanisms, reference estimates and supervision
   real_data/               Study-specific acquisition, cohort checks and CIZ preparation
   simulation/              Shared path deliveries, Gaussian baseline and its calibration
+  models/                  Model inputs, fitted baselines and unclipped prediction outputs
 tests/                     Contract, integration and provider tests
-scripts/                   Shared development checks
+scripts/                   Shared development checks and offline acquisition audits
 docs/                      Research design, architecture and usage guides
 notebooks/                 Executable research sources
 data/                      Local inputs and prepared data (ignored)
@@ -34,9 +35,13 @@ identifies the owner and supported import path for each shared contract.
 The [reference and simulation guide](docs/reference-simulation.md) runs a
 synthetic example through causal EW estimation and features, development-only
 simulator calibration, N/O/V/B path generation and family-grouped supervision
-at two and three sessions. The [model handoff](docs/model-handoff.md) defines common M3 inputs and forecast records with a synthetic acceptance fixture. The modules provide candidate calculations with
-explicit settings. Model fitting, real hedge decisions, execution and accounting
-belong to subsequent milestones.
+at two and three sessions. The [model handoff](docs/model-handoff.md#run-the-m3-baseline)
+runs the candidate classifier, conditional and direct beta regressions, probability
+calibration and prediction combination on synthetic inputs. Decision functions
+turn forecasts into dated instructions or common-start targets. Formal real-data
+calibration and share-level replay have separate data and research requirements.
+The [acquisition audit](docs/acquisition-audit.md) records the fixed-cohort query,
+per-year coverage, terminal evidence, outstanding inputs and reproduction commands.
 
 The [working research design](docs/research-design.md) specifies the full study:
 calibrate simulations from real development data, train shared state-probability

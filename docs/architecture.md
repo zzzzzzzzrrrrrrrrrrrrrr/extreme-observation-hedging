@@ -4,7 +4,7 @@ This document records the agreed software boundaries for the first-stage
 study. The [research design](research-design.md) defines the mathematics,
 sample, trading rules and evaluation protocols. The [README](../README.md)
 tracks implementation status. The physical layout below covers the delivered
-observation, reference, simulation and supervision code.
+observation, reference, simulation, supervision, model and decision code.
 
 ## Architecture Goals
 
@@ -117,6 +117,10 @@ diagram is the caller that passes artifacts between these owners.
 | `hedging.simulation.gaussian` | Contracts, mechanisms and observations and type-only `CalibrationResult` from `calibration` | Owns the baseline law, settings, streams, generation digest and `SimulatedFamily` with replay diagnostics. |
 | `hedging.simulation.calibration` | Observations and reference | Owns the historical calibration period, settings and `CalibrationResult` for the Gaussian baseline. |
 | `hedging.samples` | Observations, mechanisms and the public simulation contract field names | Owns `SamplePlan`, split assignment, independent expected clocks, horizon alignment, `SupervisedSamples` and delivery reconciliation. |
+| `hedging.models` and `models.contracts` | The facade exports `Experiment` and `Signals` from contracts. Contracts uses the clock, mechanism names and reference feature vocabulary. | Contracts owns the expected prediction keys, component stages, unclipped levels, statuses and source metadata. |
+| `models.training` | Model contracts, reference feature vocabulary and M2 sample verification | Admits one role, verifies alignment and binds the population and weights. Only this model entry point needs supervision infrastructure. |
+| `models.estimators`, `models.probabilities`, `models.combination` | Model contracts and mechanism names | Independently fit the three baseline routes, calibrate or adjust probabilities, and combine compatible records. Inference does not import simulation, training assembly or provider code. |
+| `hedging.decision` | Model forecast contracts | Owns constraint placement, the instruction valid at the next close and the common-start revision target. Execution and ledger state remain with replay. |
 
 **Import and call boundaries.** Python initializes parent packages on a
 submodule import. The real-data facade loads panel preparation. Only study
@@ -138,7 +142,7 @@ names at the package root is the compatibility exception. Helpers shared
 inside a subsystem, internal frames and random streams carry no compatibility
 promise. The [observation guide](observations.md) and
 [simulation guide](reference-simulation.md) show the supported calls. The
-[model handoff](model-handoff.md) owns the future M3 forecast exchange protocol.
+[model handoff](model-handoff.md) owns the forecast exchange protocol and executable example.
 
 Owners can change internal algorithms against the same interface. Changes to
 a public path, key, unit, clock, availability or source boundary require an
@@ -370,14 +374,14 @@ and artifact compatibility still require runtime or behavioral tests.
 | `hedging/reference.py` | Reference estimation and causal features share the fit helpers and residual series. Distinct functions expose their separate outputs. |
 | `hedging/simulation/` | `contracts.py` owns the shared delivery. `gaussian.py` implements the baseline and `calibration.py` estimates its historical inputs. A new DGP needs only its method and a compatible output. |
 | `hedging/samples.py` | Family assignment, scope, alignment, and delivery verification share one sample plan. |
+| `hedging/models/` and `hedging/decision.py` | Prediction contracts are independent of fitted algorithms. Only the training adapter accesses M2 supervision. The decision consumer applies the experiment's limits to published forecasts. |
 
 The two top-level packages ship in one distribution. Notebook and CLI callers
 use the installed package. File-independent records and explicit provenance
 support exchanges between research stages. For existing serialized Python
 instances, consult the [module migration notes](reference-simulation.md#module-path-migration).
 
-M3 model owners can introduce a `models` package when implementing fitting
-and prediction. In M4 the independent replay, accounting and evaluation
+In M4 the independent replay, accounting and evaluation
 contracts guide the grouping of execution, ledger, experiments and reports.
 These future names are suggestions. Research settings and data requirements
 are governed by the [research design](research-design.md#implementation-handoff).
