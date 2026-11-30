@@ -228,6 +228,34 @@ explicit stress tests. A changed generator does not automatically preserve the
 baseline hedge formula. Out-of-range fallback rules must be chosen and frozen
 before final evaluation, not improvised after seeing test losses.
 
+### Experiments across generating processes
+
+The main experiment trains the classifier, conditional beta models and direct
+benchmark under one Gaussian data-generating process (DGP) protocol. Record
+the experiment identity, DGP specification and scenario distribution, mechanism
+definitions, family splits, task-specific eligible populations, weights and
+evaluation conditions. The experiment can span many generation identities.
+Batches drawn from the same artifact retain its identity. Paths that share innovations or a sampled
+underlying trajectory belong to one role across all related variants.
+
+An **alternative-DGP experiment** requires a specified law and population.
+Refit, tune and calibrate the compared components under that protocol and
+evaluate on independent families. In a **cross-DGP stress test** the fitted
+models, transformations and probability calibration are frozen before scoring
+in the alternative environment. Report its results separately. Recheck any
+conditional-moment assumptions needed to interpret beta as a hedge target.
+
+A **mixed-DGP training experiment** would first need an explicit common mixture
+population, environment weights, compatible state semantics, effective priors
+and independent evaluation. Combining a classifier from one law with beta
+experts from another is a **separate transfer hypothesis**. The conditional
+expectation decomposition uses state probabilities and within-state beta means
+for the same population and conditioning information. A shared schema or a
+matching class prior alone cannot establish that condition. The existing
+[prior protocol](#effective-priors-and-probability-adjustment) applies to each
+experiment. Switching, overlapping or new states also require a new label
+protocol before using path-level supervision.
+
 ## Simulation-trained models
 
 | Component | Observable input | Simulation supervision | Output |
@@ -259,20 +287,55 @@ pre-event forecast for that same target date. There is one classifier with
 horizon-specific experts, not eight classifiers. Parameters are shared across
 stocks, while each input retains its stock's history and current beta estimate.
 
-Let qcal denote the calibrated classifier probabilities. For a prespecified
-candidate target prior, the proposed class-prior correction is
+### Effective priors and probability adjustment
+
+Measure the training and calibration priors separately on their admitted
+classifier windows. For either group $G$, with nonnegative effective window
+weights $a_i$ and positive total weight, its prior for class $s$ is
 
 $$
-p_s(Z)=\frac{qcal_s(Z)\,\pi_{target,s}/\pi_{sim,s}}
-{\sum_k qcal_k(Z)\,\pi_{target,k}/\pi_{sim,k}}.
+\pi_{G,s}=\frac{\sum_{i\in G:S_i=s}a_i}{\sum_{i\in G}a_i}.
 $$
 
-The simulation prior reflects actual training-window sampling and loss weights,
-not necessarily initial path proportions. This correction assumes unchanged
-within-class feature distributions and positive training support for target
-classes. It cannot repair incorrect within-class magnitudes or persistence.
-Real target priors are unknown; selecting among plausible candidates by
-validation hedge loss does not identify true market frequencies.
+Sampling determines which windows enter each sum. In training, include the
+classifier loss weights. For calibration, use the weights defining the
+population represented by the published probabilities. Reporting a separate
+reliability diagnostic on flagged dates leaves that source prior unchanged.
+The target prior is a prespecified candidate distribution for the application.
+
+The first stage uses independent training and calibration families with
+matching effective class priors. Verify adequate support for N, O, V and B
+in both groups. Align the calibration population by explicit sampling or by
+multiplying each admitted window's base weight by
+`pi_train[s] / pi_cal,base[s]`, where the denominator is the class mass
+under the base calibration weights before alignment. Recompute the effective
+calibration prior, check it against the training prior and retain both measured
+vectors and their weighting protocols. Insufficient support or a mismatch
+precludes accepting the fit under this protocol. Class-only reweighting
+preserves the base calibration distribution within each class. Selection or
+weighting that varies within a class requires a separate transfer check.
+
+Write $U$ for the information used by the probability calibrator, such as
+the classifier score vector. If its output estimates the source posterior
+$q_{\mathrm{cal},s}(U) = P_{\mathrm{cal}}(S=s \mid U)$, the label-shift adjustment is
+
+$$
+p_s(U)=\frac{q_{\mathrm{cal},s}(U)\,\pi_{\mathrm{target},s}/\pi_{\mathrm{cal},s}}
+{\sum_{k:\pi_{\mathrm{cal},k}>0}q_{\mathrm{cal},k}(U)\,\pi_{\mathrm{target},k}/\pi_{\mathrm{cal},k}}
+\qquad (\pi_{\mathrm{cal},s}>0).
+$$
+
+Use the actual source prior recorded with the calibrated probabilities. Reject
+a target with positive mass outside that source support. A class absent from
+both populations contributes zero, and a zero normalizing mass makes the
+prediction unavailable. The adjustment assumes the distribution of $U$ given
+each class transfers from source to target. With a score-only calibrator it
+estimates a score-conditional probability. Using it as $p_s(Z)$ in the
+feature-conditional mixture additionally requires the score to retain the
+class information in $Z$. Transferring the beta mixture also requires the
+within-class conditional beta means to transfer. Matching class proportions
+alone establishes none of these assumptions. Validation hedge loss can select
+a candidate prior but cannot identify true market frequencies.
 
 ## From predictions to a hedge target
 
@@ -403,11 +466,19 @@ rules. The comparison set includes:
   paths and two/three-day target horizons, without explicit state probabilities.
 - The first-stage state-probability/conditional-mean method.
 
-For each target prior, train direct-beta heads with window weights
-`w = pi_target[S] / pi_sim[S]`, normalizing squared loss by the sum of weights
-before adding the regularization penalty. Use matching target-prior weights
-for both routes' simulation tuning and evaluation. Real evaluation uses common
-stock/date weights, never unknown real states. If the state model beats only a
+For each horizon $l$ in {2, 3}, measure `pi_train,l` on the direct head's
+eligible training windows with their base weights, before adjustment to the
+target prior. Multiply each base weight by `pi_target[S] / pi_train,l[S]`.
+Require support at that horizon for each class with positive target mass.
+Normalize squared loss by the sum of the resulting weights before adding the
+regularization penalty. Horizon eligibility can change the class mix even
+when the classifier's training and calibration priors agree.
+
+For paired simulation tuning or evaluation, measure the base prior on the
+common eligible comparison windows for that role and horizon. Apply the same
+target-to-base multipliers to both methods. Each comparison requires support
+for every positive target mass. Real evaluation uses common stock/date
+weights, never unknown real states. If the state model beats only a
 linear direct regressor, also check a direct nonlinear candidate with comparable
 capacity and tuning effort before attributing improvement to state structure.
 
@@ -506,5 +577,6 @@ update diagnostic and strategy comparison. The old planning draft's no/half/full
 choice is not the main policy specified here; half adjustment is not implemented
 in those files. Their turnover proxy is not the required final actual-position ledger.
 Reusable data and reference routines must be checked against these definitions.
-Software architecture, module boundaries and detailed interface contracts are
-separate implementation work deferred to the next development session.
+The [software architecture](architecture.md) records module boundaries, public
+contracts and verification. The [model handoff](model-handoff.md) supplies
+synthetic examples for independent implementation.

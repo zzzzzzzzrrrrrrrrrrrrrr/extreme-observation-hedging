@@ -37,7 +37,7 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["finance_data*", "hedging*"]
+include = ["finance_data_access*", "hedging*"]
 
 [dependency-groups]
 dev = [

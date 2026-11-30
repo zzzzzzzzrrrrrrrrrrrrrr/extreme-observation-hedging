@@ -1,0 +1,143 @@
+---
+title: "Coverage of the fixed 2005 stock cohort"
+jupyter: python3
+format:
+  html:
+    embed-resources: true
+execute:
+  echo: false
+---
+
+The sample represents US-incorporated ordinary common shares eligible on December 30, 2005. Each PERMNO identifies a security across ticker changes. Selection uses the 252 market sessions ending on the formation date. The follow-up spans January 2006 through December 2025 and keeps original members after they exit.
+
+```{python}
+import json
+
+import numpy as np
+import pandas as pd
+from IPython.display import HTML, Markdown, display
+
+from hedging.real_data.ciz import ciz_return_status
+from hedging.real_data.cohort_io import SPY_PERMNO, load_fixed_cohort
+from hedging.paths import data_root
+from hedging.real_data.universe import (
+    audit_fixed_membership,
+    cohort_composition,
+    cohort_coverage,
+    formation_eligible_pool,
+)
+
+root = data_root() / "cohort_2005_ciz"
+formation = root / "formation"
+study = root / "study"
+formation_meta = json.loads((formation / "manifest.json").read_text())
+study_meta = json.loads((study / "manifest.json").read_text())
+assert formation_meta["spy_permno"] == study_meta["spy_permno"] == SPY_PERMNO
+
+def table(frame):
+    display(HTML(frame.to_html(index=False, border=0)))
+
+def paragraph(text):
+    display(Markdown(text))
+
+snapshot = pd.read_parquet(formation / "snapshot.parquet")
+history = pd.read_parquet(formation / "history")
+sessions = pd.read_parquet(formation / "calendar.parquet")["dlycaldt"]
+for name, frame in (("snapshot", snapshot), ("history", history), ("calendar", sessions)):
+    assert formation_meta["rows"][name] == len(frame)
+assert snapshot["permno"].is_unique and sessions.is_unique
+assert not history.duplicated(["permno", "dlycaldt"]).any()
+assert set(history["permno"]) == set(snapshot["permno"])
+assert history["dlycaldt"].isin(sessions).all()
+cohort = load_fixed_cohort(root / "cohort.parquet")
+pd.testing.assert_frame_equal(cohort, load_fixed_cohort(study / "cohort.parquet"))
+companion = root / "selected_stocks_2005.csv"
+recorded = pd.read_csv(companion, usecols=["permno"], dtype={"permno": "string"}) if companion.is_file() else None
+eligible = formation_eligible_pool(snapshot, history, sessions)
+audit = audit_fixed_membership(cohort, eligible, recorded_membership=recorded)
+del history
+```
+
+## Formation and industry coverage
+
+The CRSP CIZ snapshot screens for ordinary shares on NYSE, AMEX or Nasdaq with positive capitalization and active regular-way trading. The historical eligibility screen requires at least 200 nonmissing returns with a one-session duration flag and at least 200 positive-volume sessions in the lookback, counting active, regular-way, non-delisting rows. Eligible shares are ranked by security capitalization, with PERMNO breaking ties. The original draw used seed 2005. The audit reconstructs eligibility and size quintiles from formation records and checks all 500 saved PERMNOs and their quotas against those ranks.
+
+```{python}
+selected = audit.loc[audit.in_saved_cohort]
+composition = cohort_composition(selected)
+if recorded is None:
+    paragraph("The companion stock list was unavailable. Membership checks cover the two saved Parquet copies, historical eligibility and the five size-stratum quotas.")
+else:
+    paragraph("All 500 saved PERMNOs also match the separately recorded membership in `selected_stocks_2005.csv`.")
+size = audit.groupby("size_stratum").agg(
+    eligible=("permno", "size"), selected=("in_saved_cohort", "sum"),
+)
+size["Two-digit SIC groups"] = composition.groupby("size_stratum")["sic_major_group"].nunique()
+paragraph(f"Of the **{len(snapshot):,}** formation-date listings, **{size.eligible.sum():,}** passed the "
+          f"history and activity screens. The draw selected **{len(cohort):,} securities** "
+          f"from {selected.permco.nunique():,} issuers.")
+table(size.rename_axis("Size quintile (1 = smallest)").reset_index().rename(
+    columns={"eligible": "Eligible", "selected": "Selected"}
+))
+industry_counts = composition.groupby("sic_major_group")["securities"].sum().sort_values(ascending=False)
+paragraph(f"The sample covers **{len(industry_counts)} two-digit SIC groups** "
+          f"with {selected.siccd.isna().sum()} missing SIC codes. The largest group "
+          f"({int(industry_counts.index[0]):02d}) has {industry_counts.iloc[0]} securities.")
+```
+
+## Follow-up and exits
+
+The unit counted below is a stock on a SPY trading session. A stock is present in a year if CRSP has at least one row for it. A missing return has a row with no numeric total return. An absent session has no row for that security. Absences can follow a delisting or occur during the observed life of a security.
+
+```{python}
+fields = ["permno", "dlycaldt", "dlyprevdt", "dlyret", "dlydelflg", "dlyretmissflg", "dlyretdurflg"]
+daily = pd.read_parquet(study / "daily", columns=fields)
+factors = pd.read_parquet(study / "factors.parquet")
+assert study_meta["rows"] == {"cohort": len(cohort), "daily": len(daily), "factors": len(factors)}
+assert set(daily["permno"]) == set(cohort["permno"]) | {SPY_PERMNO}
+assert not daily.duplicated(["permno", "dlycaldt"]).any()
+calendar = pd.DatetimeIndex(pd.to_datetime(factors["date"])).sort_values()
+spy = daily.loc[daily.permno.eq(SPY_PERMNO)]
+assert calendar.is_unique and np.isfinite(factors["rf"]).all() and np.isfinite(spy["dlyret"]).all()
+assert calendar.equals(pd.DatetimeIndex(pd.to_datetime(spy["dlycaldt"])).sort_values())
+daily["dlycaldt"] = pd.to_datetime(daily["dlycaldt"])
+assert daily["dlycaldt"].isin(calendar).all()
+followup = calendar[(calendar >= "2006-01-01") & (calendar < "2026-01-01")]
+assert (followup[0], followup[-1]) == (pd.Timestamp("2006-01-03"), pd.Timestamp("2025-12-31"))
+coverage = cohort_coverage(cohort, daily, followup)
+annual = coverage.groupby("year").agg(
+    present=("observed_rows", lambda counts: counts.gt(0).sum()),
+    absent=("absent_sessions", "sum"), missing=("missing_returns", "sum"),
+    reported=("observed_returns", "sum"), exits=("delisting_rows", "sum"),
+).reset_index()
+paragraph(f"Across **{len(followup):,} sessions**, CRSP records {coverage.observed_rows.sum():,} "
+          f"stock rows, including {annual.missing.sum():,} with a missing return. "
+          f"A further {annual.absent.sum():,} stock-sessions have no row.")
+table(annual.rename(columns={"year": "Year", "present": "Stocks present", "absent": "Absent sessions",
+    "missing": "Missing returns", "reported": "Numeric returns", "exits": "Delisting rows"}))
+```
+
+```{python}
+stocks = daily.loc[daily.permno.isin(cohort.permno) & daily.dlycaldt.isin(followup)]
+ends = stocks.loc[stocks.dlydelflg.eq("Y")].copy()
+last_dates = stocks.groupby("permno").dlycaldt.max()
+previous = pd.Series(calendar, index=calendar).shift()
+assert ends.permno.is_unique and ends.dlycaldt.eq(ends.permno.map(last_dates)).all()
+numeric = ends.dlyret.notna()
+adjacent = pd.to_datetime(ends.dlyprevdt).eq(ends.dlycaldt.map(previous))
+usable = ciz_return_status(ends, previous).eq("observed")
+paragraph(f"**{stocks.loc[stocks.dlycaldt.eq(followup[-1]), 'permno'].nunique()} securities** have a row "
+          f"on {followup[-1]:%B %d, %Y}. {len(ends)} securities end with a delisting flag. "
+          f"{numeric.sum()} terminal rows have a numeric return. "
+          f"{(numeric & adjacent & ends.dlyretmissflg.eq('NA')).sum()} have a numeric return, "
+          "missing-return flag NA, and a preceding record date equal to the previous market session. "
+          f"Of those, **{usable.sum()}** have an explicit one-session duration flag.")
+terminal = ends.groupby(["dlyretmissflg", "dlyretdurflg"], dropna=False).agg(
+    Rows=("permno", "size"), Numeric=("dlyret", "count"),
+).reset_index()
+table(terminal.rename(columns={"dlyretmissflg": "Missing-return flag", "dlyretdurflg": "Duration flag"}))
+```
+
+The one-session coverage count requires a finite simple return of at least −1, missing-return flag NA, an adjacent previous date, and duration D1, D2, D3, D4 or DU. CRSP uses DD for other delisting durations and P-series flags for multi-session returns. MV indicates a missing corporate-action value. The exit still counts even when the payoff cannot be assigned to a single session. [CRSP duration flags](https://www.crsp.org/wp-content/uploads/appendix/FlagType_RD.html) · [CRSP missing-return flags](https://www.crsp.org/wp-content/uploads/appendix/FlagType_RM.html)
+
+Annual absence counts use all 500 original members and every market session in that year. Later results will describe the opportunities observable as this 2005 cohort shrank. Later IPOs are outside its scope.

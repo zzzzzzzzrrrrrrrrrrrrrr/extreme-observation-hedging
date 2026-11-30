@@ -10,13 +10,13 @@ import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
-from finance_data.config import WRDSConfig
-from finance_data.errors import (
+from finance_data_access.config import WRDSConfig
+from finance_data_access.errors import (
     ConfigurationError,
     DataAccessError,
     UnsupportedOperationError,
 )
-from finance_data.wrds import WRDSAdapter
+from finance_data_access.wrds import WRDSAdapter
 
 
 class ChunkIterator:
@@ -40,8 +40,8 @@ class ChunkIterator:
 class WRDSAdapterTests(unittest.TestCase):
     def test_no_connection_or_query_on_construction(self):
         with (
-            patch("finance_data.wrds.create_engine") as engine,
-            patch("finance_data.wrds.pd.read_sql_query") as read,
+            patch("finance_data_access.wrds.create_engine") as engine,
+            patch("finance_data_access.wrds.pd.read_sql_query") as read,
         ):
             WRDSAdapter(WRDSConfig(username="example", password="unused"))
             engine.assert_not_called()
@@ -54,7 +54,9 @@ class WRDSAdapterTests(unittest.TestCase):
         expected = pd.DataFrame({"identifier": [7]})
         with (
             WRDSAdapter(client=client) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query", return_value=expected) as read,
+            patch(
+                "finance_data_access.wrds.pd.read_sql_query", return_value=expected
+            ) as read,
         ):
             result = adapter.query(statement, params=params, parse_dates=["date"])
             self.assertIs(result, expected)
@@ -68,7 +70,7 @@ class WRDSAdapterTests(unittest.TestCase):
         params = (7,)
         with (
             WRDSAdapter(client=client) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query") as read,
+            patch("finance_data_access.wrds.pd.read_sql_query") as read,
         ):
             adapter.call("query", "SELECT %s", params=params)
             read.assert_called_once_with("SELECT %s", client, params=params)
@@ -88,7 +90,9 @@ class WRDSAdapterTests(unittest.TestCase):
         client = Mock()
         with (
             WRDSAdapter(client=client) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator) as read,
+            patch(
+                "finance_data_access.wrds.pd.read_sql_query", return_value=iterator
+            ) as read,
         ):
             chunks = adapter.iter_query("SELECT %s", params=(1,), chunksize=2)
             read.assert_not_called()
@@ -102,7 +106,7 @@ class WRDSAdapterTests(unittest.TestCase):
         iterator = ChunkIterator([pd.DataFrame({"x": [1]})] * 2)
         with (
             WRDSAdapter(client=Mock()) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator),
+            patch("finance_data_access.wrds.pd.read_sql_query", return_value=iterator),
         ):
             chunks = adapter.iter_query("SELECT 1")
             next(chunks)
@@ -113,7 +117,7 @@ class WRDSAdapterTests(unittest.TestCase):
         iterator = ChunkIterator(error=OSError("fake provider failure"))
         with (
             WRDSAdapter(client=Mock()) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query", return_value=iterator),
+            patch("finance_data_access.wrds.pd.read_sql_query", return_value=iterator),
         ):
             with self.assertRaises(DataAccessError):
                 next(adapter.iter_query("SELECT 1"))
@@ -122,7 +126,7 @@ class WRDSAdapterTests(unittest.TestCase):
     def test_invalid_chunk_sizes_are_rejected_before_query(self):
         with (
             WRDSAdapter(client=Mock()) as adapter,
-            patch("finance_data.wrds.pd.read_sql_query") as read,
+            patch("finance_data_access.wrds.pd.read_sql_query") as read,
         ):
             for value in (0, -1, True, 1.5, "2"):
                 with self.subTest(value=value), self.assertRaises(ValueError):
@@ -140,10 +144,12 @@ class WRDSAdapterTests(unittest.TestCase):
         engine = Mock()
         client = engine.connect.return_value
         with (
-            patch("finance_data.wrds.create_engine", return_value=engine) as create,
+            patch(
+                "finance_data_access.wrds.create_engine", return_value=engine
+            ) as create,
             patch("builtins.input", side_effect=AssertionError("Must never prompt")),
             patch("getpass.getpass", side_effect=AssertionError("Must never prompt")),
-            patch("finance_data.wrds.pd.read_sql_query") as read,
+            patch("finance_data_access.wrds.pd.read_sql_query") as read,
         ):
             with WRDSAdapter(config) as adapter:
                 self.assertIs(adapter.client, client)
@@ -172,7 +178,7 @@ class WRDSAdapterTests(unittest.TestCase):
         engine = Mock()
         engine.connect.side_effect = OSError("fake connection failure")
         with (
-            patch("finance_data.wrds.create_engine", return_value=engine),
+            patch("finance_data_access.wrds.create_engine", return_value=engine),
             patch("builtins.input", side_effect=AssertionError("Must never prompt")),
             patch("getpass.getpass", side_effect=AssertionError("Must never prompt")),
         ):
@@ -181,14 +187,16 @@ class WRDSAdapterTests(unittest.TestCase):
             engine.dispose.assert_called_once_with()
 
     def test_missing_username_is_rejected_without_connecting(self):
-        with patch("finance_data.wrds.create_engine") as create:
+        with patch("finance_data_access.wrds.create_engine") as create:
             with self.assertRaises(ConfigurationError):
                 WRDSAdapter(WRDSConfig(username=None)).open()
             create.assert_not_called()
 
     def test_password_optional_with_explicit_pgpass_and_username(self):
         engine = Mock()
-        with patch("finance_data.wrds.create_engine", return_value=engine) as create:
+        with patch(
+            "finance_data_access.wrds.create_engine", return_value=engine
+        ) as create:
             with WRDSAdapter(
                 WRDSConfig(
                     username="example", password=None, passfile="/tmp/example.pgpass"

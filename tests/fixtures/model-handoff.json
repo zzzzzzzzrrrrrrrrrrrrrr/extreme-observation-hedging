@@ -1,0 +1,85 @@
+{
+  "source_id": "hand-observations-v1",
+  "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+  "feature_spec_id": "hand-observable-features-v1",
+  "sessions": [100, 101, 104, 107, 112],
+  "series_id": "s17",
+  "target_prior_id": "hand-target-v1",
+  "components": {
+    "classifier": "hand-classifier-v1", "calibrator": "hand-calibrator-v1",
+    "expert": "hand-experts-v1", "prior_rule": "hand-prior-rule-v1"
+  },
+  "method_ids": {"combination": "hand-mixture-v1", "direct": "hand-direct-v1"},
+  "status": "available",
+  "training_prior": {"N": 0.25, "O": 0.25, "V": 0.25, "B": 0.25},
+  "calibration_effective_prior": {"N": 0.4, "O": 0.3, "V": 0.2, "B": 0.1},
+  "target_prior": {"N": 0.2, "O": 0.3, "V": 0.3, "B": 0.2},
+  "signals": [
+    {
+      "signal_session": 100,
+      "horizon": 3,
+      "target_session": 107,
+      "features": {
+        "beta_before": 0.75, "beta_se_before": 0.2, "standardized_residual": 1,
+        "market_excess": 0.01, "residual_lag1_corr": 0, "market_residual_product": 0.0001,
+        "market_volatility": 0.01, "fast_minus_slow_beta": 0.1, "is_extreme": false
+      },
+      "raw": {"N": 0.1, "O": 0.1, "V": 0.2, "B": 0.6},
+      "calibrated": {"B": 1, "N": 0, "V": 0, "O": 0},
+      "expert_corrections": {"O": -0.25, "B": 1.25, "N": -0.75, "V": 0.25},
+      "direct_beta_level": -0.375,
+      "expected": {
+        "adjusted": {"N": 0, "O": 0, "V": 0, "B": 1},
+        "expert_levels": {"N": 0, "O": 0.5, "V": 1, "B": 2}
+      }
+    },
+    {
+      "signal_session": 101,
+      "horizon": 2,
+      "target_session": 107,
+      "features": {
+        "beta_before": 1.25, "beta_se_before": 0.15, "standardized_residual": 2.5,
+        "market_excess": -0.02, "residual_lag1_corr": 0.1, "market_residual_product": -0.0003,
+        "market_volatility": 0.02, "fast_minus_slow_beta": 0.2, "is_extreme": true
+      },
+      "raw": {"N": 0.2, "O": 0.4, "V": 0.3, "B": 0.1},
+      "calibrated": {"V": 0.3, "B": 0.2, "N": 0.2, "O": 0.3},
+      "expert_corrections": {"B": 1.75, "N": -0.25, "V": 0.75, "O": -1.75},
+      "direct_beta_level": 1.375,
+      "expected": {
+        "adjusted": {"N": 0.08, "O": 0.24, "V": 0.36, "B": 0.32},
+        "expert_levels": {"N": 1, "O": -0.5, "V": 2, "B": 3}
+      }
+    }
+  ],
+  "expected_forecasts": [
+    {
+      "source_id": "hand-observations-v1", "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+      "series_id": "s17", "method_id": "hand-mixture-v1", "signal_session": 100,
+      "horizon": 3, "target_session": 107, "status": "available", "beta_level": 2
+    },
+    {
+      "source_id": "hand-observations-v1", "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+      "series_id": "s17", "method_id": "hand-direct-v1", "signal_session": 100,
+      "horizon": 3, "target_session": 107, "status": "available", "beta_level": -0.375
+    },
+    {
+      "source_id": "hand-observations-v1", "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+      "series_id": "s17", "method_id": "hand-mixture-v1", "signal_session": 101,
+      "horizon": 2, "target_session": 107, "status": "available", "beta_level": 1.64
+    },
+    {
+      "source_id": "hand-observations-v1", "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+      "series_id": "s17", "method_id": "hand-direct-v1", "signal_session": 101,
+      "horizon": 2, "target_session": 107, "status": "available", "beta_level": 1.375
+    }
+  ],
+  "missing_expert_case": {
+    "signal_session": 101, "horizon": 2, "missing_mechanism": "O",
+    "expected_forecast": {
+      "source_id": "hand-observations-v1", "clock_id": "89a03459fa6d57f2baca631d2afa2bc8e98a24b13d717b763538cd400cf11b7a",
+      "series_id": "s17", "method_id": "hand-mixture-v1", "signal_session": 101,
+      "horizon": 2, "target_session": 107, "status": "missing_expert", "beta_level": null
+    }
+  }
+}

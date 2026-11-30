@@ -1,5 +1,6 @@
-"""Check tracked Python files, tests, and the current project environment."""
+"""Check tracked Python, explicitly selected delivery files and the active environment."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -46,6 +47,36 @@ def write_coverage_config(directory, sources):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--include",
+        nargs="+",
+        default=[],
+        metavar="FILE",
+        help="Additional checkout-relative Python sources or tests for a pre-commit delivery",
+    )
+    parser.add_argument(
+        "--move",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("OLD", "NEW"),
+        help="Check the new path of an explicitly moved, unstaged Python file",
+    )
+    args = parser.parse_args()
+    additional = set()
+    for name in [*args.include, *(new for _, new in args.move)]:
+        path = (ROOT / name).resolve()
+        if (
+            not path.is_relative_to(ROOT)
+            or path.suffix != ".py"
+            or not path.is_file()
+            or path.relative_to(ROOT).parts[0] not in {"src", "tests"}
+        ):
+            parser.error(
+                f"Expected a Python file under this checkout's src/ or tests/: {name}"
+            )
+        additional.add(path.relative_to(ROOT).as_posix())
     if sys.prefix == sys.base_prefix:
         print("FAIL: Run this script with the project's existing virtual environment.")
         return 1
@@ -61,27 +92,43 @@ def main():
         print(f"FAIL: Cannot list tracked Python files: {error}")
         return 1
 
-    tracked = [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+    tracked = {os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
+    moved_to = set()
+    for old, new in args.move:
+        destination = (ROOT / new).resolve().relative_to(ROOT).as_posix()
+        if (
+            old not in tracked
+            or (ROOT / old).exists()
+            or Path(old).parts[0] != Path(destination).parts[0]
+            or destination in tracked | moved_to
+        ):
+            parser.error(
+                f"Expected a missing tracked source or test and a unique new path: {old} -> {new}"
+            )
+        tracked.remove(old)
+        moved_to.add(destination)
+        print(f"Checking moved file: {old} -> {destination}", flush=True)
+    if additional:
+        print("Explicit delivery files:", *sorted(additional), sep="\n  ", flush=True)
+    selected = tracked | additional
     # Check this entry point even before it has been added to Git.
-    files = sorted(
-        set(tracked) | {Path(__file__).resolve().relative_to(ROOT).as_posix()}
-    )
+    files = sorted(selected | {Path(__file__).resolve().relative_to(ROOT).as_posix()})
     tests = sorted(
         name
-        for name in tracked
+        for name in selected
         if Path(name).parts[0] == "tests" and Path(name).name.startswith("test")
     )
     if not tests:
         # Never let pytest fall back to discovery without explicit file arguments.
         print(
-            "FAIL: No tracked tests/test*.py files were found (including subfolders). "
+            "FAIL: No selected tests/test*.py files were found (including subfolders). "
             "Pytest was not started."
         )
         return 1
 
-    sources = sorted(name for name in tracked if Path(name).parts[0] == "src")
+    sources = sorted(name for name in selected if Path(name).parts[0] == "src")
     if not sources:
-        print("FAIL: No tracked src/**/*.py files were found for coverage.")
+        print("FAIL: No selected src/**/*.py files were found for coverage.")
         return 1
 
     env = os.environ.copy()
@@ -93,7 +140,7 @@ def main():
     print(f"Python: {python}", flush=True)
     print(
         f"Checking {len(files)} Python files and {len(tests)} test files; "
-        f"coverage includes {len(sources)} tracked source files.",
+        f"coverage includes {len(sources)} selected source files.",
         flush=True,
     )
     with tempfile.TemporaryDirectory(prefix="hedging-coverage-") as directory:

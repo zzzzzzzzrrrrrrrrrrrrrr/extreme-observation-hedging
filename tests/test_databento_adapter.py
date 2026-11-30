@@ -6,9 +6,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from finance_data.config import DatabentoConfig
-from finance_data.databento import DatabentoAdapter
-from finance_data.errors import (
+from finance_data_access.config import DatabentoConfig
+from finance_data_access.databento import DatabentoAdapter
+from finance_data_access.errors import (
     ConfigurationError,
     DataAccessError,
     UnsupportedOperationError,

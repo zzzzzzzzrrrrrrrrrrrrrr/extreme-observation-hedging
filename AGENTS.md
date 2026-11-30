@@ -51,9 +51,9 @@ Keep each topic in its designated document rather than repeating it here.
 
 ## Code boundaries
 
-- `src/finance_data/` handles configuration, connections, and provider requests.
-  Instrument selection, cleaning, return definitions, and models belong in
-  `src/hedging/`.
+- `src/finance_data_access/` handles configuration, connections, and provider
+  requests. Instrument selection, cleaning, return definitions, and models
+  belong in `src/hedging/`.
 - Notebooks organize experiments and explain results using reusable modules.
   Keep one executable source per report; rendered files belong in ignored
   `reports/`.
