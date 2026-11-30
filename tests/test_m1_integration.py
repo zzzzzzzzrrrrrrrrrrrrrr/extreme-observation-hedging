@@ -6,9 +6,9 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from hedging.cohort_io import SPY_PERMNO
+from hedging.real_data.cohort_io import SPY_PERMNO
 from hedging.observations import TradingCalendar, prepare_observations
-from hedging.panel import load_study_observations, prepare_ciz_observations
+from hedging.real_data import load_study_observations, prepare_ciz_observations
 
 
 def test_equivalent_real_and_synthetic_paths_with_a_suspension_and_exit():

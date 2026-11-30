@@ -8,6 +8,15 @@ import pandas as pd
 
 from .observations import ObservationHistory, PairSelection
 
+__all__ = [
+    "ReferenceSettings",
+    "FeatureSettings",
+    "ReferenceResult",
+    "FEATURE_COLUMNS",
+    "estimate_reference",
+    "build_features",
+]
+
 
 def _finite(value):
     return (

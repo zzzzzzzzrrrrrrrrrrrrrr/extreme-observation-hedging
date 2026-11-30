@@ -2,8 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from finance_data import DataAccessError, LSEGAdapter, LSEGConfig
-from finance_data.errors import UnsupportedOperationError
+from finance_data_access import DataAccessError, LSEGAdapter, LSEGConfig
+from finance_data_access.errors import UnsupportedOperationError
 
 
 class FakeSession:
@@ -198,7 +198,7 @@ class LSEGTests(unittest.TestCase):
         result = object()
         definition = SimpleNamespace(get_data=Mock(return_value=result))
         with LSEGAdapter(client=session) as adapter:
-            with patch("finance_data.lseg.importlib.import_module") as load:
+            with patch("finance_data_access.lseg.importlib.import_module") as load:
                 self.assertIs(adapter.request(definition), result)
                 load.assert_not_called()
             definition.get_data.assert_called_once_with(session=session)

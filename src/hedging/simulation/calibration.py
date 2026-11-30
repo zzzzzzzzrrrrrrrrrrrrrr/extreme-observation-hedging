@@ -1,4 +1,4 @@
-"""Estimate baseline simulator inputs from a declared real development period."""
+"""Estimate Gaussian baseline inputs from a declared real development period."""
 
 from dataclasses import dataclass
 from numbers import Integral
@@ -7,8 +7,15 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from .observations import PairSelection
-from .reference import ReferenceResult, ReferenceSettings
+from hedging.observations import PairSelection
+from hedging.reference import ReferenceResult, ReferenceSettings
+
+__all__ = [
+    "CalibrationPeriod",
+    "CalibrationSettings",
+    "CalibrationResult",
+    "calibrate_simulator",
+]
 
 
 @dataclass(frozen=True, kw_only=True)

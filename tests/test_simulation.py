@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from hedging.simulation import SimulationSettings, simulate_family
+from hedging.simulation.gaussian import SimulationSettings, simulate_family
 
 
 IDS = {"N": 73, "O": 29, "V": 41, "B": 12}
@@ -212,6 +212,8 @@ def test_supervision_identity_travels_only_with_training_artifacts(
         assert artifact.attrs == {
             "generation_id": family.generation_id,
             "feature_spec_id": "test-v1",
+            "dgp_id": "gaussian",
+            "dgp_version": "simulate_family/v1",
         }
         assert not raw.attrs
         assert artifact.columns.tolist() == ["series_id", "session"]

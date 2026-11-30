@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hedging.calibration import (
+from hedging.simulation.calibration import (
     CalibrationPeriod,
     CalibrationSettings,
     calibrate_simulator,

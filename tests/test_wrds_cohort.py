@@ -10,12 +10,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from finance_data import WRDSConfig
-from hedging import wrds_cohort as wrds
-from hedging.cohort_io import SPY_PERMNO, load_fixed_cohort, positive_permnos
+from finance_data_access import WRDSConfig
+from hedging.real_data import wrds_cohort as wrds
+from hedging.real_data.cohort_io import (
+    SPY_PERMNO,
+    load_fixed_cohort,
+    positive_permnos,
+)
 from hedging.observations import PairSelection, TradingCalendar
-from hedging.panel import load_study_observations, prepare_ciz_observations
-from hedging.universe import formation_coverage, formation_eligible_pool
+from hedging.real_data import load_study_observations, prepare_ciz_observations
+from hedging.real_data.universe import formation_coverage, formation_eligible_pool
 
 
 @pytest.fixture

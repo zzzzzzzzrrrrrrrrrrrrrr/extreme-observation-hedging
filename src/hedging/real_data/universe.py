@@ -5,9 +5,18 @@ from numbers import Integral
 import numpy as np
 import pandas as pd
 
-from hedging.ciz import SINGLE_SESSION_RETURN_FLAGS, ciz_dates, ciz_numeric
-from hedging.cohort_io import SPY_PERMNO, positive_permnos
+from .ciz import SINGLE_SESSION_RETURN_FLAGS, ciz_dates, ciz_numeric
+from .cohort_io import SPY_PERMNO, positive_permnos
 from hedging.observations import ObservationHistory, PairSelection
+
+__all__ = [
+    "formation_eligible_pool",
+    "select_cohort",
+    "cohort_composition",
+    "audit_fixed_membership",
+    "formation_coverage",
+    "cohort_coverage",
+]
 
 
 _FORMATION_COLUMNS = (

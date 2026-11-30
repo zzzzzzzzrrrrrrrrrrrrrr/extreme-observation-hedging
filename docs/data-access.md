@@ -1,6 +1,16 @@
 # Data access
 
-Install `finance_data` as described in the [README](../README.md).
+The project distribution includes the `finance_data_access` package.
+Use the existing [project installation](../README.md#installation).
+
+For code written against M2, change the import prefix from `finance_data`
+to `finance_data_access`, including string-based imports and mock targets.
+The same provider class names and exception semantics apply. Old Python
+pickles store the former module names. Use the M2 code to read trusted
+configuration records, then reconstruct them using the current public
+types and private configuration. A `DataAccessError` instance already
+fails a default pickle round trip under M2 because its constructor needs
+the operation and underlying exception.
 
 The adapters manage configuration, connections, and provider calls. They do not
 choose instruments, database tables, fields, frequencies, or date ranges.
@@ -10,7 +20,7 @@ or request data. Open each provider explicitly when it is needed.
 ## Structure and scope
 
 ```text
-src/finance_data/
+src/finance_data_access/
 ├── config.py       # Connection settings and explicit .env loading
 ├── _base.py        # Connection lifecycle, ownership, and error handling
 ├── wrds.py         # PostgreSQL queries and chunked reads
@@ -29,7 +39,8 @@ research requests within its supported operations; SDK changes or new API types
 may still require adapter changes.
 
 Identifier mapping, time-zone alignment, price adjustments, cleaning, returns,
-and models belong in research preparation and analysis code. The adapters add
+and models belong in research code. This study prepares its stock and market
+inputs in `hedging.real_data`. The adapters add
 no cache, pagination, retry policy, source substitution, or common time-boundary
 convention. Such behavior needs an explicit design if introduced later.
 
@@ -54,7 +65,7 @@ whether a particular dataset permits wider distribution.
 After installing the project, configure access in a script or notebook:
 
 ```python
-from finance_data import DataAccess, Settings
+from finance_data_access import DataAccess, Settings
 
 settings = Settings.from_env()
 access = DataAccess(settings)

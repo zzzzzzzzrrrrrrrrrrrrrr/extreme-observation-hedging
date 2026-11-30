@@ -1,6 +1,6 @@
-"""Family-level simulation splits and clock-aligned supervision for M2."""
+"""Frozen family splits and clock-aligned supervision for simulated paths."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
 from numbers import Integral
@@ -9,7 +9,18 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
+from .mechanisms import MECHANISMS
 from .observations import TradingCalendar
+from .simulation.contracts import GENERATION_FIELDS, MANIFEST_FIELDS, TRUTH_FIELDS
+
+__all__ = [
+    "SPLIT_NAMES",
+    "SamplePlan",
+    "SupervisedSamples",
+    "assign_family_splits",
+    "build_samples",
+    "verify_sample_delivery",
+]
 
 
 SPLIT_NAMES = ("training", "tuning", "probability_calibration", "final_evaluation")
@@ -65,6 +76,9 @@ class _Path:
     last_session: object
     generation_id: str
     clock_id: str
+    dgp_id: str
+    dgp_version: str
+    innovation_group_id: str
 
 
 @dataclass(frozen=True, init=False)
@@ -72,27 +86,26 @@ class SamplePlan:
     """Snapshot expected path lives and split assignments before consuming batches.
 
     Each manifest row comes from the generation specification or an independent
-    producer declaration. Reuse this plan for every batch in the delivery.
+    producer declaration. Supply the independently scheduled calendars, then
+    reuse this plan across all batches and roles, including related DGP variants.
     """
 
     plan_id: str
     paths: Mapping
     family_splits: Mapping
+    calendars: Mapping[str, TradingCalendar]
 
-    def __init__(self, manifest: pd.DataFrame, *, family_splits: Mapping):
-        fields = [
-            "series_id",
-            "family_id",
-            "mechanism",
-            "first_session",
-            "first_signal_session",
-            "last_session",
-            "generation_id",
-            "clock_id",
-        ]
+    def __init__(
+        self,
+        manifest: pd.DataFrame,
+        *,
+        family_splits: Mapping,
+        calendars: Iterable[TradingCalendar],
+    ):
+        fields = list(MANIFEST_FIELDS)
         if not manifest.columns.is_unique or not set(fields) <= set(manifest):
             raise ValueError(
-                "Expected a path manifest with generation, ownership and lifetime"
+                "Expected a path manifest with DGP, generation, innovation group, ownership and lifetime"
             )
         ids = _ids(manifest.series_id, "planned path IDs")
         if len(ids) != len(manifest):
@@ -107,27 +120,48 @@ class SamplePlan:
                 "Freeze one named split assignment for each planned family"
             )
         if (
-            not manifest.mechanism.isin(("N", "O", "V", "B")).all()
-            or not manifest.generation_id.map(
-                lambda x: isinstance(x, str) and bool(x.strip())
-            ).all()
+            not manifest.mechanism.isin(MECHANISMS).all()
+            or not all(
+                manifest[key]
+                .map(lambda v: isinstance(v, str) and bool(v.strip()))
+                .all()
+                for key in (*GENERATION_FIELDS, "innovation_group_id", "clock_id")
+            )
             or manifest[fields].isna().any().any()
         ):
             raise ValueError("Expected known path ownership, generation and lifetime")
-        paths = {
-            sid: _Path(*values)
-            for sid, *values in manifest[fields].itertuples(index=False, name=None)
-        }
-        canonical = (
-            manifest[fields]
-            .sort_values("series_id")
-            .assign(split=lambda rows: rows.family_id.map(dict(family_splits)))
-        )
+        splits = dict(family_splits)
+        roles = manifest.family_id.map(splits)
+        if roles.groupby(manifest.innovation_group_id).nunique().gt(1).any():
+            raise ValueError(
+                "Shared innovation groups must stay in one split across families and DGPs"
+            )
+        clocks = {calendar.clock_id: calendar for calendar in calendars}
+        if not set(manifest.clock_id) <= clocks.keys():
+            raise ValueError(
+                "Supply the independent trading calendar for each planned path clock"
+            )
+        paths = {}
+        for row in manifest[fields].to_dict("records"):
+            sid = row.pop("series_id")
+            path = _Path(**row)
+            clock = clocks[path.clock_id]
+            if not (
+                clock.position(path.first_session)
+                <= clock.position(path.first_signal_session)
+                <= clock.position(path.last_session)
+            ):
+                raise ValueError(
+                    "Expected ordered path life and warm-up bounds on the planned clock"
+                )
+            paths[sid] = path
+        canonical = manifest[fields].assign(split=roles).sort_values("series_id")
         row_hashes = pd.util.hash_pandas_object(canonical, index=False)
         plan_id = hashlib.sha256(row_hashes.to_numpy(dtype="<u8").tobytes()).hexdigest()
         object.__setattr__(self, "plan_id", plan_id)
         object.__setattr__(self, "paths", MappingProxyType(paths))
-        object.__setattr__(self, "family_splits", MappingProxyType(dict(family_splits)))
+        object.__setattr__(self, "family_splits", MappingProxyType(splits))
+        object.__setattr__(self, "calendars", MappingProxyType(clocks))
 
     def _select(self, path_ids):
         if path_ids is None:
@@ -154,6 +188,9 @@ class SupervisedSamples:
     feature_spec_id: str
     path_ids: tuple
     signal_sessions: tuple
+    generation_id: str
+    dgp_id: str
+    dgp_version: str
 
 
 def _keyed_rows(frame, columns, calendar):
@@ -218,13 +255,14 @@ def build_samples(
     # Both producer stamps are checked against an independent generation plan.
     # Handle different generations in separate calls, then verify the delivery.
     for frame in (features, truth):
-        stamp = frame.attrs.get("generation_id")
-        if not isinstance(stamp, str) or any(
-            p.generation_id != stamp for p in paths.values()
-        ):
-            raise ValueError(
-                "Feature and truth generation IDs must match the planned generation"
-            )
+        for key in GENERATION_FIELDS:
+            value = frame.attrs.get(key)
+            if not isinstance(value, str) or any(
+                value != getattr(p, key) for p in paths.values()
+            ):
+                raise ValueError(
+                    "Feature and truth generation, DGP and version must match the planned source"
+                )
     spec = features.attrs.get("feature_spec_id")
     if not isinstance(spec, str) or not spec.strip():
         raise ValueError("Missing feature specification on the feature artifact")
@@ -242,7 +280,9 @@ def build_samples(
         "calibration_source_id",
         "source_series_id",
         "source_session",
-        "generation_id",
+        *GENERATION_FIELDS,
+        "innovation_group_id",
+        "experiment_id",
         "plan_id",
         "clock_id",
         "source_id",
@@ -275,7 +315,7 @@ def build_samples(
     signal_columns = [*_KEYS, *names]
     if not features.columns.is_unique or set(features.columns) != set(signal_columns):
         raise ValueError("Expected only signal keys and the common feature columns")
-    truth_columns = [*_KEYS, "family_id", "mechanism", "true_beta"]
+    truth_columns = list(TRUTH_FIELDS)
     if not truth.columns.is_unique or not set(truth_columns).issubset(truth.columns):
         raise ValueError(
             "Simulation truth requires path, session, family, class and beta"
@@ -295,7 +335,7 @@ def build_samples(
     if set(x["series_id"]) != paths.keys():
         raise ValueError("Feature/truth path coverage differs from the planned paths")
     _ids(y["family_id"], "family IDs")
-    if not y["mechanism"].isin(("N", "O", "V", "B")).all():
+    if not y["mechanism"].isin(MECHANISMS).all():
         raise ValueError("Each truth record needs its generating N/O/V/B label")
     ownership = y[["series_id", "family_id", "mechanism"]].drop_duplicates()
     if ownership["series_id"].duplicated().any():
@@ -386,6 +426,7 @@ def build_samples(
         spec,
         tuple(paths),
         tuple(sessions[first : last + 1]),
+        **{key: features.attrs[key] for key in GENERATION_FIELDS},
     )
 
 
@@ -405,9 +446,16 @@ def verify_sample_delivery(
     interval can differ from other batches. Supply the protocol's independently
     declared (first_signal, last_signal, last_target) session labels. A common
     tuple covers all requested paths; a mapping declares one tuple per path.
+    Deliver one DGP and version per call. The plan supplies the independent
+    trading calendars used to reconcile the full expected signal grid.
     """
     columns = {*_KEYS, *feature_columns}
-    expected = set(plan._select(path_ids))
+    paths = plan._select(path_ids)
+    if len({(path.dgp_id, path.dgp_version) for path in paths.values()}) != 1:
+        raise ValueError(
+            "Deliver a single DGP and specification version per model or evaluation input"
+        )
+    expected = set(paths)
     if isinstance(windows, Mapping):
         if set(windows) != expected:
             raise ValueError(
@@ -430,15 +478,46 @@ def verify_sample_delivery(
                 "Delivered feature specification or columns differ from the protocol"
             )
         ids = set(batch.path_ids)
-        if received & ids or not ids <= expected:
+        if (
+            not ids
+            or len(ids) != len(batch.path_ids)
+            or received & ids
+            or not ids <= expected
+        ):
             raise ValueError("Duplicate or unrequested path in sample delivery")
+        if any(
+            getattr(batch, key) != getattr(paths[sid], key)
+            for sid in ids
+            for key in GENERATION_FIELDS
+        ):
+            raise ValueError(
+                "Delivered batch provenance differs from its planned generation"
+            )
         bounds = (batch.first_signal, batch.last_signal, batch.last_target)
         if any(tuple(windows[sid]) != bounds for sid in ids):
             raise ValueError(
                 "Delivered signal or target window differs from the protocol"
             )
+        clock_ids = {paths[sid].clock_id for sid in ids}
+        if len(clock_ids) != 1:
+            raise ValueError("A sample batch must use one planned clock")
+        clock = plan.calendars[clock_ids.pop()]
+        start, stop, cutoff = (clock.position(label) for label in bounds)
+        if not start <= stop <= cutoff or any(
+            start < clock.position(paths[sid].first_signal_session)
+            or stop > clock.position(paths[sid].last_session)
+            for sid in ids
+        ):
+            raise ValueError(
+                "Delivery window exceeds the planned signal life or target cutoff"
+            )
+        sessions = tuple(clock.sessions[start : stop + 1])
+        if batch.signal_sessions != sessions:
+            raise ValueError(
+                "Delivered signal sessions differ from the independent trading calendar"
+            )
         expected_keys = pd.MultiIndex.from_product(
-            [batch.path_ids, batch.signal_sessions], names=_KEYS
+            [batch.path_ids, sessions], names=_KEYS
         )
         keys = pd.MultiIndex.from_frame(batch.targets[_KEYS])
         if (

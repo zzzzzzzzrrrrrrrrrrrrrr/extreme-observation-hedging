@@ -17,10 +17,10 @@ import numpy as np
 import pandas as pd
 from IPython.display import HTML, Markdown, display
 
-from hedging.ciz import ciz_return_status
-from hedging.cohort_io import SPY_PERMNO, load_fixed_cohort
+from hedging.real_data.ciz import ciz_return_status
+from hedging.real_data.cohort_io import SPY_PERMNO, load_fixed_cohort
 from hedging.paths import data_root
-from hedging.universe import (
+from hedging.real_data.universe import (
     audit_fixed_membership,
     cohort_composition,
     cohort_coverage,

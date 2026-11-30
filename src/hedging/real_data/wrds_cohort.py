@@ -8,8 +8,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from finance_data import WRDSAdapter, WRDSConfig
-from hedging.cohort_io import SPY_PERMNO, load_fixed_cohort, positive_permnos
+from finance_data_access import WRDSAdapter, WRDSConfig
+from .cohort_io import SPY_PERMNO, load_fixed_cohort, positive_permnos
+
+__all__ = ["extract_cohort", "main"]
+
 
 FORMATION_DATE = "2005-12-30"
 FORMATION_START = "2004-12-01"

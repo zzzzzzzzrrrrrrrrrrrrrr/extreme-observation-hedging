@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import is_float_dtype, is_integer_dtype
 
+__all__ = ["SPY_PERMNO", "load_fixed_cohort"]
+
 
 SPY_PERMNO = 84398
 _INT64_LIMIT = 2**63

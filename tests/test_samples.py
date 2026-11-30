@@ -37,7 +37,10 @@ def _paths():
         shock_start=False,
     )
     x.attrs["feature_spec_id"] = "test-v1"
-    x.attrs["generation_id"] = y.attrs["generation_id"] = "fixture-v1"
+    for frame in (x, y):
+        frame.attrs.update(
+            generation_id="fixture-v1", dgp_id="fixture", dgp_version="v1"
+        )
     return x, y, clock
 
 
@@ -57,10 +60,15 @@ def _plan(clock, *, short_p3=None, roles=None):
             ],
             "generation_id": "fixture-v1",
             "clock_id": clock.clock_id,
+            "dgp_id": "fixture",
+            "dgp_version": "v1",
+            "innovation_group_id": ["draw-f", "draw-f", "draw-g"],
         }
     )
     return SamplePlan(
-        manifest, family_splits=roles or {"F": "training", "G": "final_evaluation"}
+        manifest,
+        family_splits=roles or {"F": "training", "G": "final_evaluation"},
+        calendars=[clock],
     )
 
 
@@ -224,6 +232,15 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
             feature_columns=("beta_before", "prior_momentum", "shock_start"),
             **args,
         )
+    for key in ("dgp_id", "dgp_version", "innovation_group_id"):
+        with pytest.raises(ValueError, match="metadata"):
+            build_samples(
+                x.assign(**{key: "leak"}),
+                y,
+                clock,
+                feature_columns=("beta_before", "prior_momentum", key),
+                **args,
+            )
 
 
 def _verify(batches, *, plan, windows, path_ids=None):

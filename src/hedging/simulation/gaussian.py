@@ -1,8 +1,8 @@
-"""Paired, observable stock–market paths and separate simulation supervision."""
+"""Gaussian baseline for paired N/O/V/B paths calibrated to stock–market data."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -13,14 +13,18 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import pandas as pd
 
-from hedging.observations import (
-    ObservationHistory,
-    TradingCalendar,
-    prepare_observations,
-)
+from hedging.mechanisms import MECHANISMS
+from hedging.observations import TradingCalendar, prepare_observations
+
+from .contracts import SimulationOutput
 
 if TYPE_CHECKING:
-    from hedging.calibration import CalibrationResult
+    from .calibration import CalibrationResult
+
+__all__ = ["SimulatedFamily", "SimulationSettings", "simulate_family"]
+
+# This version tag is part of the published M2 generation digest.
+_DGP_VERSION = "simulate_family/v1"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -111,15 +115,10 @@ class SimulationSettings:
 
 
 @dataclass(frozen=True)
-class SimulatedFamily:
-    """Training-side generation record; only history is passed to inference code."""
+class SimulatedFamily(SimulationOutput):
+    """Gaussian output with its sampled calibration anchor and replay settings."""
 
-    history: ObservationHistory
-    truth: pd.DataFrame
-    generation_id: str
-    path_manifest: pd.DataFrame
     first_signal_session: int
-    family_id: str
     seed: int
     settings: SimulationSettings
     calibration_id: str
@@ -129,32 +128,6 @@ class SimulatedFamily:
     base_beta: float
     base_residual_scale: float
     market_sd: float
-
-    def feature_artifact(
-        self,
-        compute: Callable[[ObservationHistory], pd.DataFrame],
-        *,
-        feature_spec_id: str,
-    ) -> pd.DataFrame:
-        """Run the observable feature producer and bind its result for supervision."""
-        if not isinstance(feature_spec_id, str) or not feature_spec_id.strip():
-            raise ValueError("Supply a versioned feature specification")
-        features = compute(self.history)
-        if not isinstance(features, pd.DataFrame):
-            raise TypeError("The feature producer must return a DataFrame")
-        if (
-            features.attrs.get("generation_id", self.generation_id)
-            != self.generation_id
-        ):
-            raise ValueError("Feature producer returned a different generation")
-        if features.attrs.get("feature_spec_id", feature_spec_id) != feature_spec_id:
-            raise ValueError(
-                "Feature producer returned a different feature specification"
-            )
-        result = features.copy(deep=False)
-        result.attrs["feature_spec_id"] = feature_spec_id
-        result.attrs["generation_id"] = self.generation_id
-        return result
 
 
 def _public_keys(tokens, entropy):
@@ -255,7 +228,6 @@ def simulate_family(
     Consumers pass only the observable history into reference and features.
     Truth columns describe the mechanism on every date, including quiet dates.
     """
-    mechanisms = ("N", "O", "V", "B")
     if not isinstance(family_id, str) or not family_id.strip():
         raise ValueError("A family needs a nonempty string identity")
     if isinstance(seed, bool) or not isinstance(seed, Integral) or seed < 0:
@@ -263,7 +235,7 @@ def simulate_family(
     if (
         not isinstance(path_ids, Mapping)
         or not path_ids
-        or set(path_ids).difference(mechanisms)
+        or set(path_ids).difference(MECHANISMS)
     ):
         raise ValueError(
             "Supply private path tokens keyed by the requested N/O/V/B variants"
@@ -302,7 +274,7 @@ def simulate_family(
     # The same calibration ID must identify a versioned input. Bind both that
     # lineage and the values actually drawn, even when an input ID was reused.
     spec = {
-        "generator": "simulate_family/v1",
+        "generator": _DGP_VERSION,
         "calibration": [calibration.source_id, calibration.artifact_id],
         "draw": [
             _identity_scalar(source_id),
@@ -320,7 +292,7 @@ def simulate_family(
     digest.update(x.astype("<f8", copy=False).tobytes())
     stocks = []
     labels = []
-    for mechanism in mechanisms:
+    for mechanism in MECHANISMS:
         if mechanism not in path_ids:
             continue
         starts = np.zeros(n, dtype=bool)
@@ -392,7 +364,6 @@ def simulate_family(
     )
     generation_id = digest.hexdigest()
     truth = pd.concat(labels, ignore_index=True)
-    truth.attrs["generation_id"] = generation_id
     first_signal = int(scenario.warmup_sessions) + 1
     # Expectations come from the request and clock, independently of rows emitted.
     path_manifest = pd.DataFrame(
@@ -404,13 +375,15 @@ def simulate_family(
             "first_signal_session": first_signal,
             "last_session": n,
             "clock_id": calendar.clock_id,
-            "generation_id": generation_id,
         }
     ).sort_values("series_id", ignore_index=True)
     return SimulatedFamily(
         history=history,
         truth=truth,
         generation_id=generation_id,
+        dgp_id="gaussian",
+        dgp_version=_DGP_VERSION,
+        innovation_group_id=f"gaussian-streams/{entropy.hex()}",
         path_manifest=path_manifest,
         first_signal_session=first_signal,
         family_id=family_id,

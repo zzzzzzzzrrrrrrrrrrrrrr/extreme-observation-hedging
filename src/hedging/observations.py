@@ -9,6 +9,13 @@ from numbers import Integral, Real
 import numpy as np
 import pandas as pd
 
+__all__ = [
+    "TradingCalendar",
+    "ObservationHistory",
+    "PairSelection",
+    "prepare_observations",
+]
+
 
 class TradingCalendar:
     """Ordered market closes shared by every series, including suspended stocks."""
@@ -129,6 +136,9 @@ def _facts(calendar, frame, ids=None):
     if not frame.columns.is_unique or set(frame.columns) != fields:
         raise ValueError(f"Expected observable fields {sorted(fields)}")
     rows = frame.copy().reset_index(drop=True)
+    # pandas propagates attrs through some projections and joins. Only the
+    # declared observable fields may cross into a point-in-time view.
+    rows.attrs.clear()
     sessions = calendar._labels(rows["session"], "session")
     if not sessions.isin(calendar.sessions).all():
         raise ValueError("Return interval ends outside the supplied clock")

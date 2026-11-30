@@ -6,14 +6,16 @@ hedge, and the losses from reacting too much or too little.
 ## Layout and current implementation
 
 ```text
-src/finance_data/   Provider configuration, connections, and requests
-src/hedging/        Research code, including cohort selection
-tests/              Project tests
-scripts/            Shared development checks
-docs/               Data access and working research design
-notebooks/          Executable research sources
-data/               Local inputs and prepared data (ignored)
-reports/            Local rendered output (ignored)
+src/finance_data_access/   Reusable provider configuration, connections and requests
+src/hedging/               Observations, mechanisms, reference estimates and supervision
+  real_data/               Study-specific acquisition, cohort checks and CIZ preparation
+  simulation/              Shared path deliveries, Gaussian baseline and its calibration
+tests/                     Contract, integration and provider tests
+scripts/                   Shared development checks
+docs/                      Research design, architecture and usage guides
+notebooks/                 Executable research sources
+data/                      Local inputs and prepared data (ignored)
+reports/                   Local rendered output (ignored)
 ```
 
 The data infrastructure loads the saved cohort and prepares point-in-time
@@ -21,6 +23,13 @@ stock and market observations on a common trading calendar. It separates
 estimation inputs from trading and return-valuation facts. The
 [observation interfaces](docs/observations.md) cover real and synthetic inputs,
 bounded extraction and formation coverage.
+
+Use `hedging.real_data` for the saved-study and in-memory CIZ entry points.
+Use `hedging.simulation.gaussian` for baseline generation and
+`hedging.simulation.calibration` for its development calibration.
+Other DGPs can deliver `hedging.simulation.SimulationOutput` to the same
+feature and supervision pipeline. The [architecture](docs/architecture.md#software-dependencies)
+identifies the owner and supported import path for each shared contract.
 
 The [reference and simulation guide](docs/reference-simulation.md) runs a
 synthetic example through causal EW estimation and features, development-only
@@ -92,7 +101,7 @@ uv run --locked --no-sync python scripts/check.py
 `--locked` rejects a missing or stale lockfile instead of updating it implicitly.
 `uv run` can synchronize the environment before launching a command; complete
 the preview and approval step before using it during a migration. The project
-is installed in editable mode, so `finance_data` and `hedging` remain importable
+is installed in editable mode, so `finance_data_access` and `hedging` remain importable
 from `src/` without notebook path edits.
 
 For an intentional dependency change, use `uv add PACKAGE` or `uv remove PACKAGE`.
@@ -161,8 +170,11 @@ The entry point runs these checks and reports each result:
 The default scope uses Git-tracked Python files and the check script itself.
 For a pending milestone, append `--include` and the exact new source and test
 paths to the same command. For example, `--include src/hedging/reference.py
-tests/test_reference.py` adds both files to the selected scope. The script
-lists the additional paths. Tests come from selected `tests/**/test*.py`
+tests/test_reference.py` adds both files to the selected scope. For an
+unstaged file move, supply `--move OLD NEW` for each pair. The check requires
+an absent tracked source or test and its existing replacement, and prints
+the paths it selects. After staging, Git supplies the new paths automatically.
+Tests come from selected `tests/**/test*.py`
 files, including files directly under `tests/`. The selected tests are
 passed explicitly to pytest; an empty list fails before pytest starts, and
 collecting no tests also fails. A missing tool or any failed check produces a nonzero

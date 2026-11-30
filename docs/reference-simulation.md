@@ -61,10 +61,10 @@ beta difference and the strict threshold event. Absent stock sessions remain
 on the clock. Late releases never revise a past signal. Model-specific
 transforms and missing-feature choices belong to the fitting protocol.
 
-## 2. Calibrate the generator from development
+## 2. Calibrate the Gaussian baseline from development
 
 ```python
-from hedging.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
+from hedging.simulation.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
 
 period = CalibrationPeriod(initialization_start=days[0], residual_history_start=days[4],
                            development_start=days[4], development_end=days[-2])
@@ -98,7 +98,7 @@ no market return from the next session.
 ## 3. Generate a family and reuse the observable path
 
 ```python
-from hedging.simulation import SimulationSettings, simulate_family
+from hedging.simulation.gaussian import SimulationSettings, simulate_family
 from hedging.samples import SamplePlan, assign_family_splits, build_samples, verify_sample_delivery
 
 roles = assign_family_splits(
@@ -116,8 +116,10 @@ scenario = SimulationSettings(
 private_tokens = {"N": 17, "O": 42, "V": 5, "B": 63}
 families = {name: simulate_family(cal, scenario, family_id=name, seed=39,
                                   path_ids=private_tokens) for name in roles}
+n_closes = scenario.warmup_sessions + scenario.sample_sessions
+scheduled_clock = TradingCalendar(range(1, n_closes + 1), previous_session=0)
 plan = SamplePlan(pd.concat([f.path_manifest for f in families.values()]),
-                  family_splits=roles)
+                  family_splits=roles, calendars=[scheduled_clock])
 family = families[family_id]
 training_ids = family.path_manifest.series_id.tolist()
 sim = family.history
@@ -172,29 +174,88 @@ column list to the same aligner. Individual predictors can still be missing
 on an eligible target row. Use the
 common sample protocol when comparing models on the same task.
 
-The frozen plan is built from planned family assignments and independent
-generation manifests. Each row records the opaque path key, family, mechanism,
-generation version, clock identity, first session, first signal session and
-last session. Alternative generators supply the same declarations. The truth
-table covers each path's declared life, including explicit rows for unknown
-beta. Sources with different clocks, generations or signal windows use
-separate calls. A single-path investigation selects its declared ID, takes
-that path's rows from each stamped frame, and passes the same subset to both
-checks. Omitting `path_ids` requests the full planned population.
+## Reuse the delivery with another generating process
 
-The trusted feature producer runs on the supplied history. At creation the
-training boundary stamps its frame and the truth frame with
-`attrs["generation_id"]`. If storing frames separately, preserve and restore
-each producer's stamp with its own artifact. A format that drops metadata
-requires a separately saved sidecar. Never restamp a loaded result from the
-other input. The join checks both stamps and the clock against the plan.
-Assign a new feature specification ID when the reference, selections, feature settings or producer version change. Verification checks that identity and the declared columns. It reconciles disjoint batches to the expected paths and protocol
-windows, including different per-path windows supplied as a mapping. The
-returned model feature table has no generation metadata.
+A producer can construct `hedging.simulation.SimulationOutput` from its
+observable history, separate truth and a manifest derived from the requested
+paths and schedule. The public field names are in
+`hedging.simulation.contracts`. Declare the opaque path key, family, fixed
+N/O/V/B mechanism, first session, first eligible signal session, last session
+and full clock identity for each path. Choose public keys and their order
+independently of the label. Truth supplies a row for every session of each
+declared life, including an explicit missing value for an unknown beta.
 
-The orchestrator keeps the whole plan and chooses which batches each role can
-read. Keep the calibration/input versions, reference and feature settings,
-scenario, seeds, code revision and protocol windows with reusable artifacts.
-These local checks assume trusted producers and intact storage. Real inference
-stops at the ordinary observable features. See the [model handoff](model-handoff.md)
-for downstream inputs and synthetic acceptance examples.
+The caller supplies `dgp_id`, `dgp_version`, `generation_id` and
+`innovation_group_id` when constructing the output. The DGP name and version identify the law and its specification. The generation identifies this concrete
+artifact within that specification. Its producer must change the identity
+when inputs, relevant parameters, generator behavior or draws change. The
+Gaussian baseline preserves its M2 digest. Its innovation group derives
+from the actual seeded family stream. Variants reusing draws from another
+producer must carry the original group, even across family or DGP names.
+
+The shared constructor binds the generation and DGP stamps to fresh truth
+and to the declared manifest, where the innovation group is also recorded.
+`feature_artifact` passes only the history to the feature function and stamps
+the result with the same generation and a separate `feature_spec_id`. It
+rejects a conflicting source. Preserve each producer's own frame attributes
+or a versioned sidecar when saving and restoring artifacts. The two inputs
+are checked independently against the plan. Gaussian settings, calibration
+and diagnostics are optional to the protocol. The [hand-written path
+fixture](../tests/test_simulation_contracts.py) uses this interface from
+reference estimation through verified delivery.
+
+Freeze one `SamplePlan` covering all related experimental variants with a
+role for every family and independent `TradingCalendar` instances from the
+run specification. Use globally distinct path keys within the plan.
+Shared innovation groups must stay in one role. Build a batch on one clock,
+generation and signal window. Select a single path by its declared ID and
+supply that path's rows from both stamped frames. At delivery, specify the
+expected path set and independent inclusive windows. Omitting `path_ids` requests
+the full population. Verification reconciles both tables against
+the plan's calendar and path lives. Each verified delivery admits one DGP
+and version. Different generations and path lengths can contribute separate
+batches to that delivery.
+
+The outer caller supplies each model owner only the role it may use. Save
+the experiment identity, scenario distribution, source calibration,
+feature settings, code revision and selected population beside the plan.
+The synthetic run uses the following metadata to link its outputs.
+
+```python
+run_metadata = {
+    "experiment_id": "guide-gaussian-baseline-v1",
+    "dgp_id": family.dgp_id,
+    "dgp_version": family.dgp_version,
+    "plan_id": plan.plan_id,
+    "feature_spec_id": feature_spec,
+    "calibration_id": cal.artifact_id,
+}
+```
+
+The actual settings, inputs and role assignments must remain retrievable
+under those identities. The checks rely on producers declaring the shared
+innovations and assigning generation identities faithfully. They cannot
+detect hidden reuse across independently assembled plans. Real inference
+takes only observable features and fitted artifacts. See the
+[model handoff](model-handoff.md).
+
+## Module path migration
+
+| Previously used path | Supported path |
+| --- | --- |
+| `finance_data` and its provider modules | `finance_data_access` with the same provider exports |
+| M2 flat `hedging.ciz`, `cohort_io`, `panel`, `universe` and `wrds_cohort`, or preliminary `hedging.preparation.*` paths | Same module names under `hedging.real_data`. The package exports the two common preparation functions and `CizPreparation` |
+| `python -m hedging.wrds_cohort` | `python -m hedging.real_data.wrds_cohort` with the same arguments |
+| M2 `hedging.calibration` | `hedging.simulation.calibration` for historical Gaussian calibration |
+| M2 Gaussian names under `hedging.simulation`, or preliminary `hedging.simulation.generation` | `hedging.simulation.gaussian`. Explicit package-level lookup of `SimulatedFamily`, `SimulationSettings` and `simulate_family` also works for M2 callers. |
+
+The distribution name and Gaussian generation IDs remain stable. Python
+pickle embeds the defining module. For trusted old provider, CIZ or
+calibration objects whose module moved, read them in an M2 environment and
+export their inputs and fields. See the [provider migration](data-access.md).
+Old Gaussian settings resolve through the compatibility names. Old family and
+supervision objects may deserialize with the fields saved in M2. They lack the
+new provenance needed for a verified delivery. Replay the trusted versioned
+inputs, rebuild the manifest and plan with the independent schedule, and align
+the batches again. The plan hash now includes DGP and innovation-group evidence.
+New Gaussian pickles name `hedging.simulation.gaussian`.

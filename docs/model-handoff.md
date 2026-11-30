@@ -26,7 +26,11 @@ matrix.
 | `final_evaluation` | Score frozen components on independent families. Only the evaluator receives outcomes for scoring. |
 
 The caller delivers the designated rows to each consumer and retains the
-frozen family-to-role assignment. Record the signal window, task, horizon,
+frozen family-to-role assignment. Fitted artifacts identify the training
+experiment, DGP, specification version and frozen plan. Calibration and
+evaluation retain their actual populations and roles. Shared-innovation
+variants travel together, including variants with different family names.
+Record the signal window, task, horizon,
 admitted keys and effective weights. M2 provides class, reference and
 horizon-specific target availability. A correction target also requires a
 usable signal-date reference beta. Missing predictors can coexist with an
@@ -40,10 +44,17 @@ periods have the roles in the [split protocol](research-design.md#data-splits-an
 Identify the source observation version, clock, feature specification, series
 and signal session on every handoff. Use the agreed forecast schedule for
 `clock_id` so different reference lookback windows can publish on the same clock. For supervised artifacts retain the
-generation and split protocol. A batch may carry common metadata once.
+DGP, specification version, generation ID and split protocol. The outer
+experiment links these to its scenario distribution and weights. A batch can
+carry common metadata once.
 Record the model, fitted transformation and any calibration or prior-rule
-versions with their outputs. Consumers join by these identities and economic
-keys. Row order and column position carry no meaning.
+versions with their outputs. Combine components from the same training
+experiment under the prespecified population and weighting protocol. A stress
+test also records the evaluation DGP separately. Cross-DGP combinations
+require a distinct transfer hypothesis and validation under the
+[experiment protocol](research-design.md#experiments-across-generating-processes).
+Consumers join by the component identities and economic keys. Row order and column position carry no meaning. The shared state names
+are available from `hedging.mechanisms.MECHANISMS` without importing simulation.
 
 | Producer | Payload and interpretation |
 | --- | --- |

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from finance_data import (
+from finance_data_access import (
     ConfigurationError,
     DataAccess,
     DatabentoConfig,
@@ -94,7 +94,7 @@ class ConfigurationTests(unittest.TestCase):
 from unittest.mock import patch
 with patch('socket.socket.connect', side_effect=AssertionError('Network forbidden')) as connect, \\
      patch('builtins.input', side_effect=AssertionError('Prompt forbidden')) as prompt:
-    from finance_data import DataAccess, Settings
+    from finance_data_access import DataAccess, Settings
     access = DataAccess(Settings.from_env(environ={}))
     access.close()
     assert not connect.called and not prompt.called

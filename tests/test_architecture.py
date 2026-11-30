@@ -1,8 +1,9 @@
-"""Local import contracts for the M1/M2 production sources in this checkout."""
+"""Structural and isolated-import checks for the shipped research subsystems."""
 
 import ast
 from graphlib import TopologicalSorter
 from importlib.util import resolve_name
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -11,24 +12,62 @@ import pytest
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-# Keep the notebook prototypes available locally, outside the production graph.
 LEGACY = {"hedging.baseline", "hedging.pilot"}
-ALLOWED = {
-    "hedging": set(),
-    "hedging.observations": set(),
-    "hedging.ciz": set(),
-    "hedging.cohort_io": set(),
-    "hedging.paths": set(),
-    "hedging.panel": {"hedging.observations", "hedging.ciz", "hedging.cohort_io"},
-    "hedging.universe": {"hedging.observations", "hedging.ciz", "hedging.cohort_io"},
-    "hedging.wrds_cohort": {"hedging.cohort_io", "finance_data"},
-    "hedging.reference": {"hedging.observations"},
-    "hedging.samples": {"hedging.observations"},
-    "hedging.calibration": {"hedging.observations", "hedging.reference"},
-    "hedging.simulation": {"hedging.observations"},
-}
-TYPE_ONLY = {("hedging.simulation", "hedging.calibration")}
+REAL_DATA = "hedging.real_data"
+SIM = "hedging.simulation"
+OBS = "hedging.observations"
+REF = "hedging.reference"
+STATES = "hedging.mechanisms"
+CIZ = f"{REAL_DATA}.ciz"
+MEMBERSHIP = f"{REAL_DATA}.cohort_io"
+PANEL = f"{REAL_DATA}.panel"
+ACQUISITION = f"{REAL_DATA}.wrds_cohort"
+GAUSSIAN = f"{SIM}.gaussian"
+CONTRACTS = f"{SIM}.contracts"
+CALIBRATION = f"{SIM}.calibration"
 PROVIDERS = {"wrds", "lseg", "databento", "psycopg2", "sqlalchemy"}
+
+# Assign each research module a responsibility. A new assembler, for example,
+# can join its role without listing every caller or duplicating its rules.
+ROLES = (
+    ({"hedging", OBS, STATES, "hedging.paths", CIZ, MEMBERSHIP}, set()),
+    ({PANEL, f"{REAL_DATA}.universe"}, {OBS, CIZ, MEMBERSHIP}),
+    ({ACQUISITION}, {MEMBERSHIP, "finance_data_access"}),
+    ({REF}, {OBS}),
+    ({"hedging.samples"}, {OBS, STATES, CONTRACTS}),
+    ({CONTRACTS}, {OBS}),
+    ({GAUSSIAN}, {CONTRACTS, OBS, STATES}),
+    ({CALIBRATION}, {OBS, REF}),
+    ({REAL_DATA}, {PANEL}),
+    ({SIM}, {CONTRACTS, GAUSSIAN}),  # Gaussian is reachable only on legacy name lookup.
+)
+TYPE_ONLY = {(GAUSSIAN, CALIBRATION)}
+
+# These are independently published package APIs. Re-exports must be the
+# owner's objects, including their method/type identity.
+FACADE_OWNERS = {
+    REAL_DATA: {
+        PANEL: ["CizPreparation", "prepare_ciz_observations", "load_study_observations"]
+    },
+    SIM: {CONTRACTS: ["SimulationOutput"]},
+    "finance_data_access": {
+        "finance_data_access.clients": ["DataAccess"],
+        "finance_data_access.config": [
+            "Settings",
+            "WRDSConfig",
+            "LSEGConfig",
+            "DatabentoConfig",
+        ],
+        "finance_data_access.databento": ["DatabentoAdapter"],
+        "finance_data_access.lseg": ["LSEGAdapter"],
+        "finance_data_access.wrds": ["WRDSAdapter"],
+        "finance_data_access.errors": [
+            "ConfigurationError",
+            "DataAccessError",
+            "UnsupportedOperationError",
+        ],
+    },
+}
 
 
 def _sources():
@@ -41,12 +80,40 @@ def _sources():
     return modules
 
 
-def _import_edges(module, path, sources):
-    """Resolve ordinary, relative, re-exported and literal dynamic imports."""
+def _subsystem(name):
+    if name.startswith("finance_data_access."):
+        return "finance_data_access"
+    if name.startswith(f"{SIM}."):
+        # Calibration, each DGP and the shared output have different owners.
+        return name
+    return ".".join(name.split(".")[:2])
+
+
+def _exports(tree):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
+        ):
+            return set(ast.literal_eval(node.value))
+    return None
+
+
+def _import_edges(module, path, trees, exports):
+    """Return ordinary and type-guarded edges, including literal dynamic imports."""
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = trees[module]
     aliases = {}
     imports = []
+
+    def public_symbol(owner, symbol, node):
+        if owner not in trees or _subsystem(module) == _subsystem(owner):
+            return
+        assert exports[owner] is not None and symbol in exports[owner], (
+            module,
+            f"{owner}.{symbol}",
+            node.lineno,
+        )
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for name in node.names:
@@ -58,40 +125,44 @@ def _import_edges(module, path, sources):
             for name in node.names:
                 symbol = f"{owner}.{name.name}"
                 aliases[name.asname or name.name] = symbol
-                target = symbol if symbol in sources or symbol in LEGACY else owner
-                imports.append((node, target))
-                if owner.startswith("hedging") or (
-                    module.startswith("hedging") and owner.startswith("finance_data")
-                ):
-                    assert not name.name.startswith("_") and name.name != "*", (
-                        module,
-                        symbol,
-                        node.lineno,
-                    )
+                if symbol in trees or symbol in LEGACY:
+                    imports.append((node, symbol))
+                else:
+                    imports.append((node, owner))
+                    public_symbol(owner, name.name, node)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             prefix = ast.unparse(node.value).split(".")
             owner = ".".join([aliases.get(prefix[0], ""), *prefix[1:]])
-            if module.startswith("hedging") and node.attr.startswith("_"):
-                assert not any(
-                    owner == name or owner.startswith(name + ".") for name in sources
-                ), (module, owner, node.attr)
+            if f"{owner}.{node.attr}" not in trees:
+                public_symbol(owner, node.attr, node)
+            if node.attr.startswith("_"):
+                # Class attributes can sit below a re-exported name, even at
+                # a root facade such as finance_data_access.DataAccess.
+                while owner not in trees and "." in owner:
+                    owner = owner.rpartition(".")[0]
+                if owner in trees:
+                    assert _subsystem(owner) == _subsystem(module), (
+                        module,
+                        owner,
+                        node.attr,
+                        node.lineno,
+                    )
         elif isinstance(node, ast.Call):
-            name = ast.unparse(node.func)
-            root, dot, suffix = name.partition(".")
+            root, dot, suffix = ast.unparse(node.func).partition(".")
             name = aliases.get(root, root) + dot + suffix
             if name in {"importlib.import_module", "__import__", "builtins.__import__"}:
-                # Runtime-selected SDK operations are allowed; module ownership
-                # must remain inspectable if a new dynamic import is introduced.
                 target = ast.literal_eval(node.args[0])
                 if target.startswith("."):
                     assert len(node.args) == 2
                     context = node.args[1]
-                    owner = (
-                        package
-                        if ast.unparse(context) == "__package__"
-                        else ast.literal_eval(context)
-                    )
+                    if isinstance(context, ast.Name) and context.id == "__name__":
+                        owner = module
+                    elif isinstance(context, ast.Name) and context.id == "__package__":
+                        owner = package
+                    else:
+                        owner = ast.literal_eval(context)
                     target = resolve_name(target, owner)
                 imports.append((node, target))
     guarded = {
@@ -102,35 +173,97 @@ def _import_edges(module, path, sources):
         for stmt in block.body
         for child in ast.walk(stmt)
     }
+    deferred = {
+        child
+        for func in tree.body
+        if module == SIM
+        and isinstance(func, ast.FunctionDef)
+        and func.name == "__getattr__"
+        for child in ast.walk(func)
+    }
     for node, target in imports:
         if (module, target) in TYPE_ONLY:
-            assert node in guarded, (module, target, node.lineno)
-    return {target for _, target in imports}
+            assert (
+                node in guarded
+                and isinstance(node, ast.ImportFrom)
+                and [n.name for n in node.names] == ["CalibrationResult"]
+            ), (module, target, node.lineno)
+        if (module, target) == (SIM, GAUSSIAN):
+            assert node in deferred, (module, "eager Gaussian import", node.lineno)
+    return (
+        {target for _, target in imports},
+        {target for node, target in imports if node not in guarded | deferred},
+    )
 
 
-def test_discovered_production_modules_have_acyclic_permitted_dependencies():
+@pytest.fixture(scope="module")
+def graphs():
     sources = _sources()
-    assert {name.split(".")[0] for name in sources} == {"hedging", "finance_data"}
-    assert {name for name in sources if name.split(".")[0] == "hedging"} == set(ALLOWED)
-    graph = {}
+    trees = {m: ast.parse(p.read_text(encoding="utf-8")) for m, p in sources.items()}
+    exports = {m: _exports(tree) for m, tree in trees.items()}
+    project = {"finance_data_access", "hedging"}
+    assert {m.split(".")[0] for m in sources} == project
+    allowed = {m: deps for modules, deps in ROLES for m in modules}
+    assert {m for m in sources if m.split(".")[0] == "hedging"} == allowed.keys()
+    static, runtime = {}, {}
     for module, path in sources.items():
-        edges = _import_edges(module, path, sources)
-        internal = {e for e in edges if e.split(".")[0] in {"finance_data", "hedging"}}
+        edges, regular = _import_edges(module, path, trees, exports)
+        assert "finance_data" not in {e.split(".")[0] for e in edges}, module
+        internal = {e for e in edges if e.split(".")[0] in project}
         assert internal <= sources.keys(), (module, internal - sources.keys())
-        graph[module] = internal
-        if module.startswith("finance_data"):
-            assert all(e.split(".")[0] != "hedging" for e in internal), (module, edges)
+        static[module] = internal
+        runtime[module] = internal & regular
+        if module.split(".")[0] == "finance_data_access":
+            assert all(e.split(".")[0] == "finance_data_access" for e in internal)
         else:
-            permitted = ALLOWED[module] | {b for a, b in TYPE_ONLY if a == module}
+            permitted = allowed[module] | {b for a, b in TYPE_ONLY if a == module}
             assert internal <= permitted, (module, internal - permitted)
             assert not {e.split(".")[0] for e in edges} & PROVIDERS, (module, edges)
-    list(TopologicalSorter(graph).static_order())
+    return static, runtime
+
+
+def _closure(root, graph, *, initializers=False):
+    reached = set()
+    pending = [root]
+    while pending:
+        current = pending.pop()
+        if current in reached:
+            continue
+        reached.add(current)
+        pending.extend(graph[current])
+        if initializers and "." in current:
+            pending.append(current.rpartition(".")[0])
+    return reached
+
+
+def test_static_dependencies_and_offline_closures(graphs):
+    static, runtime = graphs
+    list(TopologicalSorter(static).static_order())
+    for module in runtime:
+        if module.split(".")[0] == "hedging" and module != ACQUISITION:
+            reachable = _closure(module, runtime, initializers=True)
+            assert not {ACQUISITION, "finance_data_access"} & reachable, (
+                module,
+                reachable,
+            )
+    assert not {REF, CALIBRATION, "hedging.samples"} & _closure(
+        GAUSSIAN, runtime, initializers=True
+    )
+    for entry in (SIM, CONTRACTS, "hedging.samples"):
+        assert not {GAUSSIAN, CALIBRATION, REF} & _closure(
+            entry, runtime, initializers=True
+        )
+    assert not {SIM, CONTRACTS, GAUSSIAN, CALIBRATION, "hedging.samples"} & _closure(
+        REF, static
+    )
 
 
 _IMPORT_PROBE = """
-import importlib, os, pathlib, sys
+import importlib, json, os, pathlib, sys
 
-entry, checkout, *allowed = sys.argv[1:]
+entry, checkout, allowed, owners, provider_entry, compatibility = sys.argv[1:]
+allowed = set(json.loads(allowed))
+owners = json.loads(owners)
 blocked = []
 guarding = True
 def check_import(event, args):
@@ -147,32 +280,79 @@ def check_import(event, args):
     raise AssertionError((entry, event))
 
 sys.addaudithook(check_import)
+def check_research_call(frame, event, arg):
+    if event != "call" or not frame.f_globals.get("__name__", "").startswith("hedging."):
+        return
+    name = frame.f_code.co_qualname
+    if name in frame.f_globals.get("__all__", ()) and callable(frame.f_globals.get(name)):
+        blocked.append(name)
+        raise AssertionError((entry, "research call during import", name))
+
+sys.setprofile(check_research_call)
 module = importlib.import_module(entry)
+if entry.split(".")[0] == "hedging" or owners:
+    names = module.__all__
+    assert len(set(names)) == len(names) and all(n and not n.startswith("_") for n in names)
+    if entry == "hedging":
+        assert not names
+    for name in names:
+        getattr(module, name)
+    if owners:
+        assert set(names) == {name for values in owners.values() for name in values}
+        for owner, names in owners.items():
+            source = importlib.import_module(owner)
+            for name in names:
+                assert getattr(module, name) is getattr(source, name), (entry, name, owner)
+if compatibility:
+    assert "hedging.simulation.gaussian" not in sys.modules
+    from hedging.simulation import SimulatedFamily, SimulationSettings, simulate_family
+    gaussian = sys.modules["hedging.simulation.gaussian"]
+    for name in ("SimulatedFamily", "SimulationSettings", "simulate_family"):
+        assert globals()[name] is getattr(gaussian, name), name
+sys.setprofile(None)
 guarding = False
 assert not blocked, (entry, blocked)
-assert pathlib.Path(module.__file__).resolve().is_relative_to(checkout), module.__file__
-research = {m for m in sys.modules if m == "hedging" or m.startswith("hedging.")}
-assert research <= set(allowed), (entry, research - set(allowed))
-if entry not in {"hedging.wrds_cohort", "finance_data"}:
-    forbidden = {"finance_data", "lseg", "databento", "wrds", "psycopg2", "sqlalchemy"}
-    assert not forbidden.intersection(sys.modules), (entry, forbidden.intersection(sys.modules))
+loaded = {m for m in sys.modules if m.split(".")[0] in {"hedging", "finance_data_access"}}
+assert loaded <= allowed, (entry, loaded - allowed)
+for name in loaded:
+    assert pathlib.Path(sys.modules[name].__file__).resolve().is_relative_to(checkout), name
+forbidden = {"lseg", "databento", "wrds", "psycopg2", "finance_data"}
+if provider_entry == "offline":
+    forbidden |= {"finance_data_access", "sqlalchemy"}
+if entry in {"hedging", "hedging.mechanisms", "hedging.paths"}:
+    forbidden |= {"numpy", "pandas"}
+assert not forbidden.intersection(sys.modules), (entry, forbidden.intersection(sys.modules))
 """
 
 
-@pytest.mark.parametrize("module", ["finance_data", *ALLOWED])
-def test_import_is_offline_and_loads_only_runtime_dependencies(module):
-    # An isolated interpreter per entry also detects a type-only edge turning
-    # into an eager import. The shared editable install must resolve this checkout.
-    graph = TopologicalSorter(ALLOWED)
-    reachable = {}
-    for name in graph.static_order():
-        reachable[name] = {name}
-        for dep in ALLOWED.get(name, ()):
-            reachable[name].update(reachable[dep])
-    allowed = reachable[module] | (
-        {"hedging"} if module.startswith("hedging") else set()
-    )
+@pytest.mark.parametrize(
+    "entry",
+    sorted(m for m in _sources() if not m.rpartition(".")[-1].startswith("_"))
+    + [f"{SIM}:m2-aliases"],
+)
+def test_public_entry_point_imports_from_checkout_without_side_effects(entry, graphs):
+    # Ancestor package initializers run even when importing a specific child.
+    # A fresh interpreter per entry exposes accidentally eager sibling imports.
+    module, _, compatibility = entry.partition(":")
+    _, runtime = graphs
+    allowed = _closure(module, runtime, initializers=True)
+    if compatibility:
+        allowed |= _closure(GAUSSIAN, runtime, initializers=True)
     subprocess.run(
-        [sys.executable, "-I", "-B", "-c", _IMPORT_PROBE, module, str(SRC), *allowed],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _IMPORT_PROBE,
+            module,
+            str(SRC),
+            json.dumps(sorted(allowed)),
+            json.dumps(FACADE_OWNERS.get(module, {})),
+            "provider"
+            if module.split(".")[0] == "finance_data_access" or module == ACQUISITION
+            else "offline",
+            compatibility,
+        ],
         check=True,
     )

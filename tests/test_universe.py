@@ -4,9 +4,9 @@ import unittest
 
 import pandas as pd
 
-from hedging.cohort_io import SPY_PERMNO
+from hedging.real_data.cohort_io import SPY_PERMNO
 from hedging.observations import PairSelection, TradingCalendar, prepare_observations
-from hedging.universe import (
+from hedging.real_data.universe import (
     audit_fixed_membership,
     cohort_composition,
     cohort_coverage,

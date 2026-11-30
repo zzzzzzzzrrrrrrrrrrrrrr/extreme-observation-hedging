@@ -228,6 +228,34 @@ explicit stress tests. A changed generator does not automatically preserve the
 baseline hedge formula. Out-of-range fallback rules must be chosen and frozen
 before final evaluation, not improvised after seeing test losses.
 
+### Experiments across generating processes
+
+The main experiment trains the classifier, conditional beta models and direct
+benchmark under one Gaussian data-generating process (DGP) protocol. Record
+the experiment identity, DGP specification and scenario distribution, mechanism
+definitions, family splits, task-specific eligible populations, weights and
+evaluation conditions. The experiment can span many generation identities.
+Batches drawn from the same artifact retain its identity. Paths that share innovations or a sampled
+underlying trajectory belong to one role across all related variants.
+
+An **alternative-DGP experiment** requires a specified law and population.
+Refit, tune and calibrate the compared components under that protocol and
+evaluate on independent families. In a **cross-DGP stress test** the fitted
+models, transformations and probability calibration are frozen before scoring
+in the alternative environment. Report its results separately. Recheck any
+conditional-moment assumptions needed to interpret beta as a hedge target.
+
+A **mixed-DGP training experiment** would first need an explicit common mixture
+population, environment weights, compatible state semantics, effective priors
+and independent evaluation. Combining a classifier from one law with beta
+experts from another is a **separate transfer hypothesis**. The conditional
+expectation decomposition uses state probabilities and within-state beta means
+for the same population and conditioning information. A shared schema or a
+matching class prior alone cannot establish that condition. The existing
+[prior protocol](#effective-priors-and-probability-adjustment) applies to each
+experiment. Switching, overlapping or new states also require a new label
+protocol before using path-level supervision.
+
 ## Simulation-trained models
 
 | Component | Observable input | Simulation supervision | Output |

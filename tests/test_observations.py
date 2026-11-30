@@ -41,6 +41,20 @@ def make_history(records, ids=("a", "b")):
     )
 
 
+def test_input_dataframe_attrs_cannot_expose_supervision_in_observable_views(records):
+    private = {"mechanism": "B", "generation_id": "hidden", "dgp_id": "fixture"}
+    for frame in records:
+        frame.attrs.update(private)
+    history = make_history(records)
+    for view in (
+        history.at_close(6),
+        history.market_at_close(6),
+        history.at_session_closes(),
+    ):
+        assert not view.attrs
+    assert all(frame.attrs == private for frame in records)
+
+
 def test_clock_and_expected_keys_survive_suspensions(records):
     history = make_history(records, ids=["a", "b", "never_observed"])
     clock = history.calendar

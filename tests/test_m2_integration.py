@@ -10,7 +10,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from hedging.observations import PairSelection, TradingCalendar, prepare_observations
-from hedging.panel import prepare_ciz_observations
+from hedging.real_data import prepare_ciz_observations
 from hedging.reference import (
     FeatureSettings,
     ReferenceSettings,

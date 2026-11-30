@@ -2,9 +2,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hedging.ciz import ciz_return_status
+from hedging.real_data.ciz import ciz_return_status
 from hedging.observations import TradingCalendar
-from hedging.panel import prepare_ciz_observations, prepare_panel
+from hedging.real_data import prepare_ciz_observations
+from hedging.real_data.panel import prepare_panel
 
 
 SPY = 84398

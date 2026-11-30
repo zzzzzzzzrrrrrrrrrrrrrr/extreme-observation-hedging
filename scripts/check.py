@@ -55,9 +55,17 @@ def main():
         metavar="FILE",
         help="Additional checkout-relative Python sources or tests for a pre-commit delivery",
     )
+    parser.add_argument(
+        "--move",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("OLD", "NEW"),
+        help="Check the new path of an explicitly moved, unstaged Python file",
+    )
     args = parser.parse_args()
     additional = set()
-    for name in args.include:
+    for name in [*args.include, *(new for _, new in args.move)]:
         path = (ROOT / name).resolve()
         if (
             not path.is_relative_to(ROOT)
@@ -84,10 +92,25 @@ def main():
         print(f"FAIL: Cannot list tracked Python files: {error}")
         return 1
 
-    tracked = [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+    tracked = {os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
+    moved_to = set()
+    for old, new in args.move:
+        destination = (ROOT / new).resolve().relative_to(ROOT).as_posix()
+        if (
+            old not in tracked
+            or (ROOT / old).exists()
+            or Path(old).parts[0] != Path(destination).parts[0]
+            or destination in tracked | moved_to
+        ):
+            parser.error(
+                f"Expected a missing tracked source or test and a unique new path: {old} -> {new}"
+            )
+        tracked.remove(old)
+        moved_to.add(destination)
+        print(f"Checking moved file: {old} -> {destination}", flush=True)
     if additional:
         print("Explicit delivery files:", *sorted(additional), sep="\n  ", flush=True)
-    selected = set(tracked) | additional
+    selected = tracked | additional
     # Check this entry point even before it has been added to Git.
     files = sorted(selected | {Path(__file__).resolve().relative_to(ROOT).as_posix()})
     tests = sorted(

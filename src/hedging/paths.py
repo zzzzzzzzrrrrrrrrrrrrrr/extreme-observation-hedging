@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import tomllib
 
+__all__ = ["project_root", "data_root"]
+
 
 _PROJECT_NAME = "extreme-observation-hedging"
 

@@ -2,16 +2,15 @@
 
 The [research design](research-design.md#stocks-and-observable-data) defines
 the sample and returns. The [architecture](architecture.md#interface-contracts)
-defines their consumers. The following interfaces are usable with in-memory
-fixtures and local data.
+defines their consumers. The interfaces below accept in-memory fixtures and local data.
 
 ## Membership and acquisition
 
-Use `hedging.cohort_io.load_fixed_cohort(path)` with the saved membership
+Use `hedging.real_data.cohort_io.load_fixed_cohort(path)` with the saved membership
 Parquet. It preserves row order and formation metadata and checks for 500
 distinct, positive integral PERMNOs excluding SPY. Ticker changes, absent
 records and exits leave those identities in the expected population.
-`hedging.universe.formation_eligible_pool` reconstructs the historical
+`hedging.real_data.universe.formation_eligible_pool` reconstructs the historical
 eligibility screen from the formation snapshot, history and market calendar.
 `audit_fixed_membership` checks the saved names against that pool and verifies
 the size ranks, strata and quotas using independently computed denominators.
@@ -21,7 +20,7 @@ companion `selected_stocks_2005.csv` and records whether it could check that
 copy. Eligibility and quotas alone allow some same-stratum substitutions. The separate
 `select_cohort` function is available for historical draw reproduction.
 
-For an authorized acquisition, `hedging.wrds_cohort.extract_cohort` accepts
+For an authorized acquisition, `hedging.real_data.wrds_cohort.extract_cohort` accepts
 a phase, a new output directory and, for the study phase, the cohort file.
 Pass an open object with `query(sql, *, params)` to supply a caller-owned
 source. With no injected source, the extractor opens and closes a WRDS
@@ -33,6 +32,10 @@ The historical `calendar.parquet` lists dates with a SPY record. Reconcile
 these dates with an independent session calendar before assuming complete
 market coverage. Preserve the original membership and raw extract alongside any
 derived data. Real requests require [authorized data access](data-access.md).
+
+Use `python -m hedging.real_data.wrds_cohort --help` to inspect the
+acquisition CLI without opening a connection. This replaces
+`python -m hedging.wrds_cohort` with the same arguments.
 
 ## Read the saved 500-stock study
 
@@ -63,7 +66,7 @@ copy against the original saved draw.
 
 ```python
 from hedging.observations import TradingCalendar
-from hedging.panel import load_study_observations
+from hedging.real_data import load_study_observations
 from hedging.paths import data_root
 
 directory = data_root() / "cohort_2005_ciz" / "study"
@@ -90,7 +93,7 @@ days. In this fixture RF is 0.10 percentage points per session.
 import pandas as pd
 
 from hedging.observations import TradingCalendar
-from hedging.panel import prepare_ciz_observations
+from hedging.real_data import prepare_ciz_observations
 
 prev, fri, mon = "2014-01-02", "2014-01-03", "2014-01-06"
 clock = TradingCalendar([fri, mon], previous_session=prev)
@@ -146,7 +149,8 @@ explicit population may include a stock or path with no available returns.
 | `status` | `observed`, `missing` (a reported missing input), `invalid`, `non_session` (a known interval mismatch) or `unverified_interval` (insufficient duration evidence). |
 | `is_terminal` | Observed exit flag, true, false or unknown, with the same release time as the return record. Required for a stock. Omitting it on a market input declares a continuing market series. |
 
-The observable boundary accepts only these fields. Simulation truth, family
+The observable boundary accepts only these fields and discards arbitrary
+DataFrame attributes when constructing a history. Simulation truth, family
 membership and future outcomes belong to a separate artifact. Omit an absent
 source row. A view reports `absent` for both an absent record and one that
 has yet to arrive. It withholds the latter's value, date of publication and
@@ -237,7 +241,7 @@ price evidence and confirmed trading prohibition remain distinguishable.
 own instruction, actual positions and the price, cash-flow and corporate-action
 inputs specified in the study design.
 
-For a formation audit, call `hedging.universe.formation_coverage` with
+For a formation audit, call `hedging.real_data.universe.formation_coverage` with
 the saved cohort, eligible pool and an observable history identified as SPY
 (PERMNO 84398). The caller supplies `min_paired_sessions` and the
 formation-specific `pair_selection`. The per-security output records membership,
