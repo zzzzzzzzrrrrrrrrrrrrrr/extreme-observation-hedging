@@ -15,7 +15,7 @@ from .accounting import (
 __all__ = ["execute_close", "within_band"]
 
 
-def within_band(actual, target, band):
+def within_band(actual: float, target: float, band: float) -> bool:
     """Treat the mathematical boundary as in-band, including floating-point roundoff."""
     distance = abs(target - actual)
     return distance <= band or isclose(distance, band, rel_tol=1e-14, abs_tol=0)
@@ -81,6 +81,9 @@ def execute_close(
         status = "liquidation" if stock or hedge else "closed"
         stock, hedge = 0.0, 0.0
     else:
+        # Quote.executable establishes these invariants at runtime.
+        assert close.stock.execution_price is not None
+        assert close.hedge.execution_price is not None
         stock = policy.notional / close.stock.execution_price
         actual = hedge * close.hedge.execution_price / policy.notional
         # Fractional-share sizing and conversion back to a ratio can round an
@@ -101,6 +104,7 @@ def execute_close(
             status = "no_hedge_instruction"
         else:
             target = instruction.target_ratio
+            assert target is not None  # An available Instruction requires a target.
             if breached or not within_band(actual, target, instruction.band):
                 status = "hard_limit" if breached else "rebalance"
                 hedge = policy.notional * target / close.hedge.execution_price
@@ -115,6 +119,7 @@ def execute_close(
         if quantity:
             orders.append(Order(leg, quantity))
             price = quote.execution_price
+            assert price is not None  # Only executable legs can produce an order.
             fills.append(
                 Fill(leg, quantity, price, abs(quantity) * price * cost_bps / 10_000)
             )

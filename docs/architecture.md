@@ -201,16 +201,24 @@ workflow engine is required.
 
 ## Verification
 
-Existing architecture tests discover imports, check cycles, owner boundaries,
-public access and isolated import behavior. Contract tests check clocks, source,
-schema, completeness and mutable-record tampering. Behavioral tests use
-independent arithmetic and future perturbations for causality, alignment,
-priors and accounting.
+Import Linter's declarative contracts in `pyproject.toml` enforce dependency
+direction and independent model/DGP owners, discovered through wildcards.
+Architecture tests retain public-symbol access, isolated imports and exact
+module-cycle checks using Grimp and the standard library: sibling-cycle
+contracts do not cover parent/child cycles. Project imports must be statically
+visible, including ordinary imports inside functions; dynamic SDK loading stays
+inside provider adapters. Lazy public exports are also checked at runtime.
+
+Pyright checks public contracts and their principal callers incrementally in
+`basic` mode. It does not validate DataFrame fields or research semantics.
+Runtime contract tests check clocks, source, schema, completeness and mutable
+records; independent arithmetic and future perturbations check causality,
+alignment, priors and accounting.
 
 The synthetic notebook and integration tests exercise an alternative model and
 feature through shared prediction, replay and evaluation. Independent DGP and
-parameterized replay tests protect the other extension points. Ruff, pytest,
-Coverage and the shared check script remain the engineering tools; passing them
+parameterized replay tests protect the other extension points. The shared check
+script runs Ruff, Import Linter, Pyright, pytest and Coverage; passing them
 does not establish economic effectiveness or validate real-market data.
 
 This map draws on [rust-analyzer](https://rust-analyzer.github.io/book/contributing/architecture.html)

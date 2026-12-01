@@ -7,6 +7,10 @@ are short-positive throughout. Rates are decimals for the ending interval.
 from dataclasses import KW_ONLY, dataclass
 from math import isfinite
 from numbers import Real
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hedging.domain import TradingCalendar
 
 __all__ = [
     "Quote",
@@ -226,7 +230,7 @@ class Snapshot:
     liquidation_due: bool
     _: KW_ONLY
     market: MarketClose
-    calendar: object
+    calendar: "TradingCalendar"
     observation_source_id: str
     policy: ReplayPolicy
 

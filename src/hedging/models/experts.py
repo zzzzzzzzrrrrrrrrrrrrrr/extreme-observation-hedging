@@ -1,12 +1,17 @@
 """Horizon- and mechanism-specific beta corrections published as beta levels."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from hedging.domain import MECHANISMS
 from ._fitting import _admitted, _fit_inputs, _horizon_labels, _prediction_grid, _ridge
 from .contracts import Experiment, ExpertLevels, Signals, observable_matrix
+
+if TYPE_CHECKING:
+    from .training import TrainingPopulation
 
 __all__ = ["fit_experts", "FittedExperts"]
 
@@ -51,7 +56,13 @@ class FittedExperts:
         )
 
 
-def fit_experts(population, *, predictors, regularization, model_id) -> FittedExperts:
+def fit_experts(
+    population: "TrainingPopulation",
+    *,
+    predictors: Iterable[str],
+    regularization: float,
+    model_id: str,
+) -> FittedExperts:
     """Fit eight independent standardized ridge heads to future beta minus beta_before."""
     predictors = tuple(predictors)
     x, labels, weights, complete = _fit_inputs(

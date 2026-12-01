@@ -1,11 +1,14 @@
 """Observable inference inputs and keyed, versioned M3 forecast records."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Iterable, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field, fields
 import hashlib
 from numbers import Real
+import pickle
 
 import numpy as np
+from numpy.typing import NDArray
 import pandas as pd
 
 from hedging.domain import MECHANISMS
@@ -34,7 +37,7 @@ def _name(value):
         raise ValueError("Supply nonempty versioned identities")
 
 
-def probability_vector(mapping):
+def probability_vector(mapping: Mapping[str, float]) -> NDArray[np.float64]:
     """Return named N/O/V/B masses in canonical order; zero mass is meaningful."""
     if not isinstance(mapping, Mapping) or set(mapping) != set(MECHANISMS):
         raise ValueError("Supply a named probability for each N/O/V/B mechanism")
@@ -131,7 +134,12 @@ def _feature_schema(feature_columns):
     return names
 
 
-def observable_matrix(frame, predictors, *, feature_columns=FEATURE_COLUMNS):
+def observable_matrix(
+    frame: pd.DataFrame,
+    predictors: Iterable[str],
+    *,
+    feature_columns: Iterable[str] = FEATURE_COLUMNS,
+) -> NDArray[np.float64]:
     """Project declared observables. Keys, index, truth and lineage never enter X."""
     schema = _feature_schema(feature_columns)
     names = tuple(predictors)
@@ -228,10 +236,12 @@ class Signals:
         ):
             raise ValueError("Expected unique signals on the declared clock")
         object.__setattr__(self, "rows", rows)
+        self._source_metadata: dict[str, object]
+        self._content_id: str
         object.__setattr__(self, "_source_metadata", dict(rows.attrs))
         object.__setattr__(self, "_content_id", self._digest())
 
-    def _digest(self):
+    def _digest(self) -> str:
         canonical = self.rows[
             ["series_id", "session", *self.feature_columns]
         ].sort_values(["series_id", "session"])
@@ -243,10 +253,10 @@ class Signals:
         return digest.hexdigest()
 
     @property
-    def content_id(self):
+    def content_id(self) -> str:
         return self._content_id
 
-    def verify(self):
+    def verify(self) -> None:
         if (
             set(self.rows) != {"series_id", "session", *self.feature_columns}
             or not self.rows.columns.is_unique
@@ -270,7 +280,12 @@ class Signals:
         )
 
 
-def check_prediction_spec(experiment, signals, *, feature_columns=None):
+def check_prediction_spec(
+    experiment: Experiment,
+    signals: Signals,
+    *,
+    feature_columns: Iterable[str] | None = None,
+) -> None:
     signals.verify()
     if feature_columns is not None and signals.feature_columns != tuple(
         feature_columns
@@ -292,7 +307,7 @@ def check_prediction_spec(experiment, signals, *, feature_columns=None):
         )
 
 
-def forecast_grid(signals):
+def forecast_grid(signals: "Signals | ReferenceInputs") -> pd.DataFrame:
     """Expected keys, including unavailable horizons beyond the schedule."""
     base = signals.rows[["series_id", "session"]].rename(
         columns={"session": "signal_session"}
@@ -363,6 +378,49 @@ def _numbers(rows, columns):
     return values
 
 
+def _prediction_digest(artifact) -> str:
+    """Bind a validated delivery, including mutable rows and nested provenance."""
+    signals = artifact.signals
+    source = (
+        signals.identity
+        if isinstance(signals, Signals)
+        else (
+            signals.source_id,
+            signals.calendar.clock_id,
+            signals.reference_spec_id,
+            signals.market_id,
+        )
+    )
+    rows = artifact.rows
+    parts = [type(artifact).__name__, source, signals._content_id]
+    for item in fields(artifact):
+        if item.name not in {"rows", "signals"}:
+            parts.extend((item.name, getattr(artifact, item.name)))
+    parts.extend((tuple(rows.columns), tuple(map(str, rows.dtypes)), rows.attrs))
+    digest = hashlib.sha256()
+    # Serialize each component separately: pickle memoization across schema names
+    # and stored metadata would bind incidental object sharing after a reload.
+    # Bytes are only hashed, never loaded here; nested metadata remains covered.
+    for part in parts:
+        encoded = pickle.dumps(part, protocol=5)
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    digest.update(
+        pd.util.hash_pandas_object(rows, index=True).to_numpy("<u8").tobytes()
+    )
+    return digest.hexdigest()
+
+
+def _verify_prediction(artifact) -> None:
+    artifact.signals.verify()
+    try:
+        intact = _prediction_digest(artifact) == artifact.content_id
+    except (TypeError, ValueError, AttributeError):
+        intact = False
+    if not intact:
+        raise ValueError("Prediction delivery changed after binding its content")
+
+
 @dataclass(frozen=True)
 class Probabilities:
     signals: Signals
@@ -403,6 +461,10 @@ class Probabilities:
             (self.stage == "target_adjusted", self.target_prior),
         ):
             if active:
+                if prior is None:
+                    raise ValueError(
+                        "Supply a named probability for each N/O/V/B mechanism"
+                    )
                 probability_vector(prior)
             elif prior is not None:
                 raise ValueError("Prior belongs to another probability stage")
@@ -418,8 +480,10 @@ class Probabilities:
         ):
             raise ValueError("Status and named probability masses disagree")
         if self.stage != "raw":
+            assert self.calibration_effective_prior is not None
             source = probability_vector(self.calibration_effective_prior)
             if self.stage == "target_adjusted":
+                assert self.target_prior is not None
                 target = probability_vector(self.target_prior)
                 if ((source == 0) & (target > 0)).any():
                     raise ValueError(
@@ -437,6 +501,15 @@ class Probabilities:
             if value is not None:
                 object.__setattr__(self, key, _NamedPrior(value))
         object.__setattr__(self, "rows", rows)
+        self._content_id: str
+        object.__setattr__(self, "_content_id", _prediction_digest(self))
+
+    @property
+    def content_id(self) -> str:
+        return self._content_id
+
+    def verify(self) -> None:
+        _verify_prediction(self)
 
 
 @dataclass(frozen=True)
@@ -456,6 +529,15 @@ class ExpertLevels:
         if not np.isnan(levels[~rows.status.eq("available")]).all():
             raise ValueError("An unavailable expert record must have missing levels")
         object.__setattr__(self, "rows", rows)
+        self._content_id: str
+        object.__setattr__(self, "_content_id", _prediction_digest(self))
+
+    @property
+    def content_id(self) -> str:
+        return self._content_id
+
+    def verify(self) -> None:
+        _verify_prediction(self)
 
 
 @dataclass(frozen=True)
@@ -491,16 +573,17 @@ class ReferenceInputs:
             )
         _numbers(rows, columns[2:])
         object.__setattr__(self, "rows", rows)
+        self._content_id: bytes
         object.__setattr__(self, "_content_id", self._digest())
 
-    def _digest(self):
+    def _digest(self) -> bytes:
         digest = hashlib.sha256(repr(tuple(self.rows.columns)).encode())
         digest.update(
             pd.util.hash_pandas_object(self.rows, index=True).to_numpy("<u8").tobytes()
         )
         return digest.digest()
 
-    def verify(self):
+    def verify(self) -> None:
         if self.rows.attrs or self._digest() != self._content_id:
             raise ValueError("Reference estimates changed after binding their source")
 
@@ -513,10 +596,12 @@ class Forecasts:
     rows: pd.DataFrame
     provenance: Mapping
 
-    def evaluation_rows(self):
+    def evaluation_rows(self) -> pd.DataFrame:
         """Preserve the observable source stamps when concatenating forecast deliveries."""
-        rows = replace(self).rows
+        self.verify()
+        rows = self.rows.copy()
         if isinstance(self.signals, Signals):
+            assert self.experiment is not None  # Enforced by __post_init__.
             rows["plan_id"] = self.experiment.plan_id
             rows["feature_spec_id"] = self.signals.feature_spec_id
             for field in ("dgp_id", "dgp_version"):
@@ -571,4 +656,13 @@ class Forecasts:
             )
         rows = rows.assign(**identity)
         object.__setattr__(self, "rows", rows)
-        object.__setattr__(self, "provenance", dict(self.provenance))
+        object.__setattr__(self, "provenance", deepcopy(dict(self.provenance)))
+        self._content_id: str
+        object.__setattr__(self, "_content_id", _prediction_digest(self))
+
+    @property
+    def content_id(self) -> str:
+        return self._content_id
+
+    def verify(self) -> None:
+        _verify_prediction(self)

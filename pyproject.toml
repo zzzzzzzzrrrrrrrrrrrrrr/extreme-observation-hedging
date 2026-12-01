@@ -48,6 +48,8 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17,<3",
+    "pyright[nodejs]>=1.1.414,<2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
@@ -66,6 +68,27 @@ quote-style = "double"
 indent-style = "space"
 docstring-code-format = false
 
+[tool.pyright]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+extraPaths = ["src"]
+include = [
+    "src/hedging/domain",
+    "src/hedging/simulation/contracts.py",
+    "src/hedging/models",
+    "src/hedging/strategy",
+]
+# Incremental scope: numerical fitting internals and heterogeneous ledger records
+# remain protected by runtime contracts and behavioral tests.
+exclude = [
+    "src/hedging/models/_fitting.py",
+    "src/hedging/models/training.py",
+    "src/hedging/strategy/ledger.py",
+]
+# Do not infer a substitute type system from unstubbed Pandas/sklearn internals.
+# Project annotations and third-party declared types remain checked.
+useLibraryCodeForTypes = false
+
 [tool.coverage.run]
 branch = true
 relative_files = true
@@ -77,3 +100,138 @@ precision = 2
 
 [tool.coverage.json]
 output = "reports/coverage/coverage.json"
+
+[tool.importlinter]
+root_packages = ["finance_data_access", "hedging"]
+include_external_packages = true
+exclude_type_checking_imports = false
+
+[[tool.importlinter.contracts]]
+name = "Provider adapters do not depend on research"
+type = "forbidden"
+source_modules = ["finance_data_access"]
+forbidden_modules = ["hedging"]
+
+[[tool.importlinter.contracts]]
+name = "Provider access belongs to explicit acquisition"
+type = "protected"
+protected_modules = ["finance_data_access"]
+allowed_importers = ["hedging.real_data.wrds_cohort"]
+
+[[tool.importlinter.contracts]]
+name = "Provider SDKs belong to adapters"
+type = "forbidden"
+source_modules = ["hedging"]
+forbidden_modules = ["sqlalchemy", "psycopg2", "wrds", "lseg", "databento"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Acquisition is an explicit entry point"
+type = "protected"
+protected_modules = ["hedging.real_data.wrds_cohort"]
+allowed_importers = []
+
+[[tool.importlinter.contracts]]
+name = "Shared dependency direction"
+type = "layers"
+layers = ["hedging.strategy", "hedging.models", "hedging.samples", "hedging.simulation", "hedging.reference", "hedging.domain"]
+
+[[tool.importlinter.contracts]]
+name = "Domain and path helpers are foundations"
+type = "forbidden"
+source_modules = ["hedging.domain", "hedging.paths"]
+forbidden_modules = ["hedging.*"]
+
+[[tool.importlinter.contracts]]
+name = "Real data preparation does not run research"
+type = "forbidden"
+source_modules = ["hedging.real_data"]
+forbidden_modules = ["hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "hedging.evaluation"]
+
+[[tool.importlinter.contracts]]
+name = "Computations do not acquire data or import evaluation"
+type = "forbidden"
+source_modules = ["hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy"]
+forbidden_modules = ["hedging.real_data", "hedging.evaluation", "finance_data_access"]
+
+[[tool.importlinter.contracts]]
+name = "Simulation delivery enters research through samples"
+type = "protected"
+protected_modules = ["hedging.simulation"]
+allowed_importers = ["hedging.samples"]
+
+[[tool.importlinter.contracts]]
+name = "Supervised samples enter models through training assembly"
+type = "protected"
+protected_modules = ["hedging.samples"]
+allowed_importers = ["hedging.models.training"]
+
+[[tool.importlinter.contracts]]
+name = "Fitted inference has no runtime training dependency"
+type = "protected"
+protected_modules = ["hedging.models.training"]
+allowed_importers = []
+ignore_imports = ["hedging.models.** -> hedging.models.training"]
+
+[[tool.importlinter.contracts]]
+name = "Model owners are independent except shared records and fitting helpers"
+type = "independence"
+modules = ["hedging.models.*"]
+ignore_imports = ["hedging.models -> hedging.models.contracts", "hedging.models.** -> hedging.models.contracts", "hedging.models.** -> hedging.models._fitting", "hedging.models.** -> hedging.models.training"]
+
+[[tool.importlinter.contracts]]
+name = "DGP owners are independent except the delivery contract"
+type = "independence"
+modules = ["hedging.simulation.*"]
+ignore_imports = ["hedging.simulation -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.calibration"]
+
+[[tool.importlinter.contracts]]
+name = "Probability operations do not depend on fitted algorithms"
+type = "forbidden"
+source_modules = ["hedging.models.probabilities", "hedging.models.combination"]
+forbidden_modules = ["hedging.models._fitting"]
+
+[[tool.importlinter.contracts]]
+name = "Execution and Ledger share records but not state ownership"
+type = "layers"
+layers = ["hedging.strategy.decision | hedging.strategy.replay", "hedging.strategy.execution | hedging.strategy.ledger", "hedging.strategy.accounting"]
+
+[[tool.importlinter.contracts]]
+name = "Decisions do not depend on account state, fitted algorithms or estimators"
+type = "forbidden"
+source_modules = ["hedging.strategy.decision"]
+forbidden_modules = ["hedging.strategy.*", "hedging.models.*", "hedging.reference"]
+ignore_imports = ["hedging.strategy.decision -> hedging.models.contracts", "hedging.models -> hedging.models.contracts"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Replay and accounts do not depend on predictive research"
+type = "forbidden"
+source_modules = ["hedging.strategy.accounting", "hedging.strategy.execution", "hedging.strategy.ledger", "hedging.strategy.replay"]
+forbidden_modules = ["hedging.models", "hedging.reference", "hedging.samples", "hedging.simulation"]
+
+[[tool.importlinter.contracts]]
+name = "Evaluation consumes results without running producers"
+type = "forbidden"
+source_modules = ["hedging.evaluation"]
+forbidden_modules = ["hedging.real_data", "hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "finance_data_access"]
+
+[[tool.importlinter.contracts]]
+name = "Samples consume delivery records rather than generators"
+type = "forbidden"
+source_modules = ["hedging.samples"]
+forbidden_modules = ["hedging.simulation.*", "hedging.reference"]
+ignore_imports = ["hedging.samples -> hedging.simulation.contracts", "hedging.simulation -> hedging.simulation.contracts"]
+
+[[tool.importlinter.contracts]]
+name = "Simulation delivery contracts contain no estimation"
+type = "forbidden"
+source_modules = ["hedging.simulation.contracts"]
+forbidden_modules = ["hedging.reference"]
+
+[[tool.importlinter.contracts]]
+name = "Models receive reference inputs without recomputing estimates"
+type = "forbidden"
+source_modules = ["hedging.models"]
+forbidden_modules = ["hedging.reference"]
+ignore_imports = ["hedging.models.contracts -> hedging.reference", "hedging.models.training -> hedging.reference", "hedging.models.reference -> hedging.reference"]

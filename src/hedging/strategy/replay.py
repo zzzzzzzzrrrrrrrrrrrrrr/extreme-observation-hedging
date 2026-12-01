@@ -1,12 +1,13 @@
 """Coordinate dated decisions, economic events and independent per-strategy accounts."""
 
+from collections.abc import Iterable
 from dataclasses import replace
 from math import isfinite
 
 import pandas as pd
 
 from hedging.domain import TradingCalendar
-from .accounting import Instruction
+from .accounting import Instruction, MarketClose, ReplayPolicy
 from .execution import execute_close, within_band
 from .ledger import Ledger
 
@@ -167,20 +168,20 @@ def _records(calendar, rows, policy):
 
 def replay_shares(
     calendar: TradingCalendar,
-    market,
-    instructions,
+    market: Iterable[MarketClose],
+    instructions: pd.DataFrame,
     *,
     series_id,
     hedge_id,
-    strategy_id,
-    policy,
+    strategy_id: str,
+    policy: ReplayPolicy,
     first_session=None,
     last_session=None,
     liquidation_session=None,
     expected_signals=None,
     observation_source_id=None,
     method_id=None,
-):
+) -> pd.DataFrame:
     """Replay one stock/method/band from a funded cash account over a complete market clock.
 
     Provide one MarketClose per requested session, including suspensions. The
@@ -248,20 +249,20 @@ def replay_shares(
 
 def replay_returns(
     calendar: TradingCalendar,
-    returns,
-    instructions,
+    returns: pd.DataFrame,
+    instructions: pd.DataFrame,
     *,
     series_id,
     hedge_id,
-    strategy_id,
-    policy,
+    strategy_id: str,
+    policy: ReplayPolicy,
     first_session=None,
     last_session=None,
     liquidation_session=None,
     expected_signals=None,
     observation_source_id=None,
     method_id=None,
-):
+) -> pd.DataFrame:
     """Idealized fixed-coefficient replay on excess returns with a ratio-turnover proxy.
 
     Between trading opportunities the last executable coefficient is held
@@ -357,9 +358,10 @@ def replay_returns(
                 initialized = True
             elif ins and ins.status == "available":
                 target = ins.target_ratio
+                assert target is not None
                 if not within_band(hedge, target, ins.band):
                     hedge = target
-        record = dict(
+        record: dict[str, object] = dict(
             series_id=series_id,
             session=session,
             strategy_id=strategy_id,

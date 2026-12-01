@@ -1,6 +1,8 @@
 """Temperature calibration on independent families and named label-shift adjustment."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,9 @@ from .contracts import (
     _NamedPrior,
     probability_vector,
 )
+
+if TYPE_CHECKING:
+    from .training import TrainingPopulation
 
 __all__ = ["TemperatureCalibration", "fit_temperature", "adjust_prior"]
 
@@ -31,12 +36,12 @@ class TemperatureCalibration:
     calibrator_id: str
     training_population_id: str
     calibration_population_id: str
-    training_prior: dict
-    base_prior: dict
-    calibration_effective_prior: dict
+    training_prior: Mapping[str, float]
+    base_prior: Mapping[str, float]
+    calibration_effective_prior: Mapping[str, float]
     admitted: pd.DataFrame
     temperature: float
-    bounds: tuple
+    bounds: tuple[float, float]
     alignment: str
     feature_columns: tuple[str, ...] = field(kw_only=True)
 
@@ -59,8 +64,8 @@ class TemperatureCalibration:
         ):
             raise ValueError("Training and calibration effective priors differ")
 
-    def apply(self, raw: Probabilities):
-        raw = replace(raw)
+    def apply(self, raw: Probabilities) -> Probabilities:
+        raw.verify()
         if raw.signals.feature_columns != self.feature_columns:
             raise ValueError("Calibration requires its fitted feature schema")
         if (
@@ -95,8 +100,13 @@ class TemperatureCalibration:
 
 
 def fit_temperature(
-    population, raw_batches, *, calibrator_id, temperature_bounds, alignment
-):
+    population: "TrainingPopulation",
+    raw_batches: Iterable[Probabilities],
+    *,
+    calibrator_id: str,
+    temperature_bounds: Iterable[float],
+    alignment: str,
+) -> TemperatureCalibration:
     """Fit score-conditional NLL with explicit bounds and verified V2 source prior.
 
     Choose 'class_reweight' or 'verify' for a calibration sample already aligned.
@@ -120,9 +130,11 @@ def fit_temperature(
     lo, hi = temperature_bounds
     if not np.isfinite([lo, hi]).all() or not 0 < lo < hi:
         raise ValueError("Temperature bounds must be positive, finite and ordered")
-    raw_batches = tuple(replace(batch) for batch in raw_batches)
+    raw_batches = tuple(raw_batches)
     if not raw_batches:
         raise ValueError("No raw calibration predictions")
+    for batch in raw_batches:
+        batch.verify()
     first = raw_batches[0]
     if first.training_population_id == population.population_id:
         raise ValueError("Training and calibration populations must be independent")
@@ -241,11 +253,17 @@ def fit_temperature(
     )
 
 
-def adjust_prior(calibrated: Probabilities, *, target_prior, target_prior_id):
+def adjust_prior(
+    calibrated: Probabilities,
+    *,
+    target_prior: Mapping[str, float],
+    target_prior_id: str,
+) -> Probabilities:
     """Apply label shift using the calibrated population's measured class mass."""
     if calibrated.stage != "calibrated":
         raise ValueError("Prior adjustment requires calibrated probabilities")
-    calibrated = replace(calibrated)
+    calibrated.verify()
+    assert calibrated.calibration_effective_prior is not None
     source = probability_vector(calibrated.calibration_effective_prior)
     target = probability_vector(target_prior)
     if ((target > 0) & (source == 0)).any():
