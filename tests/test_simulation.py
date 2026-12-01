@@ -155,6 +155,40 @@ def test_family_identity_and_variant_order_control_replay(calibration, settings)
     assert not first.equals(second)
 
 
+def test_signed_shocks_have_fixed_magnitudes_and_residual_episodes_do_not_overlap(
+    calibration, settings
+):
+    settings = replace(
+        settings,
+        shock_protocol="nonoverlap_signed",
+        outlier_probability=1.0,
+        volatility_probability=1.0,
+        beta_jump_probability=1.0,
+    )
+    family = simulate_family(
+        calibration, settings, family_id="signed", path_ids=IDS, seed=23
+    )
+    assert family.dgp_version == "simulate_family/nonoverlap-signed/v1"
+    outliers = family.truth.loc[family.truth.mechanism.eq("O")]
+    volatility = family.truth.loc[family.truth.mechanism.eq("V")]
+    jumps = family.truth.loc[family.truth.mechanism.eq("B")]
+    for rows, duration in (
+        (outliers, settings.outlier_duration),
+        (volatility, settings.volatility_duration),
+    ):
+        assert rows.loc[rows.shock_start, "session"].tolist() == list(
+            range(1, 37, duration)
+        )
+    magnitudes = outliers.additive_shock.abs()
+    np.testing.assert_allclose(magnitudes, 0.003 * settings.outlier_scale)
+    np.testing.assert_array_equal(
+        outliers.additive_shock.to_numpy()[::2],
+        outliers.additive_shock.to_numpy()[1::2],
+    )
+    np.testing.assert_array_equal(volatility.residual_multiplier, 2.5)
+    np.testing.assert_array_equal(jumps.beta_jump.abs(), settings.beta_jump_sd)
+
+
 def test_class_assignment_cannot_change_equivalent_public_observations(
     calibration, settings
 ):

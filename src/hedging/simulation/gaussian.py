@@ -25,6 +25,7 @@ __all__ = ["SimulatedFamily", "SimulationSettings", "simulate_family"]
 
 # This version tag is part of the published M2 generation digest.
 _DGP_VERSION = "simulate_family/v1"
+_SIGNED_DGP_VERSION = "simulate_family/nonoverlap-signed/v1"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -32,12 +33,13 @@ class SimulationSettings:
     """Explicit candidate settings for a zero-intercept excess-return generator.
 
     Probabilities are per-session Bernoulli arrival probabilities conditional
-    on the path's mechanism. Outlier magnitudes are centered Gaussian draws
-    in multiples of the selected residual scale. Each arrival starts a fresh
-    episode of the specified duration, replacing any unfinished episode.
-    Volatility episodes use a fixed multiplier and restart on another arrival.
-    Beta jumps have centered Gaussian sizes in beta units. Their half-life
-    is measured in market sessions; positive infinity gives permanent jumps.
+    on the path's mechanism. The default uses centered Gaussian magnitudes
+    and restarts residual-shock and volatility episodes on any arrival.
+    The nonoverlap_signed protocol assigns equiprobable signs to fixed
+    magnitudes and allows those episodes to start only when inactive.
+    Each settings object specifies one magnitude and duration per mechanism.
+    In the signed protocol beta_jump_sd is the magnitude (also the SD) of
+    a signed beta jump. Positive infinite beta half-life gives permanent jumps.
     RF is a constant decimal simple return used to check total returns.
     """
 
@@ -54,8 +56,13 @@ class SimulationSettings:
     beta_jump_sd: float
     beta_half_life: float
     risk_free_return: float
+    shock_protocol: Literal["restart_gaussian", "nonoverlap_signed"] = (
+        "restart_gaussian"
+    )
 
     def __post_init__(self):
+        if self.shock_protocol not in ("restart_gaussian", "nonoverlap_signed"):
+            raise ValueError("Choose a supported shock protocol.")
         for name in (
             "warmup_sessions",
             "sample_sessions",
@@ -199,6 +206,22 @@ def _episode_indices(arrivals, duration):
     return active, latest
 
 
+def _nonoverlapping_starts(arrivals, duration):
+    starts = np.zeros_like(arrivals)
+    next_open = 0
+    for position in np.flatnonzero(arrivals):
+        if position >= next_open:
+            starts[position] = True
+            next_open = position + duration
+    return starts
+
+
+def _shock_sizes(rng, magnitude, n, signed):
+    if signed:
+        return magnitude * rng.choice([-1, 1], size=n)
+    return magnitude * rng.standard_normal(n)
+
+
 def _check_total_return(excess, rf, label, family_id):
     total = excess + rf
     invalid = np.flatnonzero(~np.isfinite(total) | (total < -1.0))
@@ -273,8 +296,14 @@ def simulate_family(
 
     # The same calibration ID must identify a versioned input. Bind both that
     # lineage and the values actually drawn, even when an input ID was reused.
+    signed = scenario.shock_protocol == "nonoverlap_signed"
+    version = _SIGNED_DGP_VERSION if signed else _DGP_VERSION
+    scenario_spec = asdict(scenario)
+    if not signed:
+        # Preserve the identity of existing experiments using default settings.
+        del scenario_spec["shock_protocol"]
     spec = {
-        "generator": _DGP_VERSION,
+        "generator": version,
         "calibration": [calibration.source_id, calibration.artifact_id],
         "draw": [
             _identity_scalar(source_id),
@@ -283,7 +312,7 @@ def simulate_family(
             scale.hex(),
             market_sd.hex(),
         ],
-        "scenario": {k: _identity_scalar(v) for k, v in asdict(scenario).items()},
+        "scenario": {k: _identity_scalar(v) for k, v in scenario_spec.items()},
         "seed": int(seed),
         "family": family_id,
         "public_keys": keys,
@@ -302,17 +331,21 @@ def simulate_family(
         beta = np.full(n, base_beta)
         if mechanism == "O":
             starts = o_arrival.random(n) < scenario.outlier_probability
+            if signed:
+                starts = _nonoverlapping_starts(starts, scenario.outlier_duration)
             active, latest = _episode_indices(starts, scenario.outlier_duration)
-            sizes = scale * scenario.outlier_scale * o_size.standard_normal(n)
+            sizes = _shock_sizes(o_size, scale * scenario.outlier_scale, n, signed)
             additive[active] = sizes[latest[active]]
         elif mechanism == "V":
             starts = v_arrival.random(n) < scenario.volatility_probability
+            if signed:
+                starts = _nonoverlapping_starts(starts, scenario.volatility_duration)
             active, _ = _episode_indices(starts, scenario.volatility_duration)
             multiplier[active] = scenario.volatility_multiplier
         elif mechanism == "B":
             starts = b_arrival.random(n) < scenario.beta_jump_probability
             jumps = np.where(
-                starts, scenario.beta_jump_sd * b_size.standard_normal(n), 0.0
+                starts, _shock_sizes(b_size, scenario.beta_jump_sd, n, signed), 0.0
             )
             rho = 2.0 ** (-1.0 / scenario.beta_half_life)
             deviation = 0.0
@@ -382,7 +415,7 @@ def simulate_family(
         truth=truth,
         generation_id=generation_id,
         dgp_id="gaussian",
-        dgp_version=_DGP_VERSION,
+        dgp_version=version,
         innovation_group_id=f"gaussian-streams/{entropy.hex()}",
         path_manifest=path_manifest,
         first_signal_session=first_signal,

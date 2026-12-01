@@ -48,7 +48,11 @@ print(ref.rows[["series_id", "session", "beta_before", "residual", "beta_after",
 it measures the current error against the prior intercept and slope and uses
 the separate update rule to advance state. An eligible update can contribute
 during initialization before a beta is available. The candidate uses EW
-centered moments, slope shrinkage toward one and a refitted intercept. Its
+centered moments, slope shrinkage toward one and a refitted intercept. The default shrinks the slope by a fixed fraction. For the fixed penalty in
+Step 5 of the pipeline, set `shrinkage=0, ridge_penalty=lambda_value`. The EW
+weights sum to one and the penalty is in squared market-excess-return units.
+The updated slope is (weighted covariance + penalty) / (weighted market variance
++ penalty), with the same readiness checks. Its
 scale is the weighted RMS about the shrunk line. A zero scale can accompany a
 measurable residual; its standardized value and event indicator are missing.
 This candidate requires an identifiable unshrunk slope even at full shrinkage.
@@ -144,6 +148,42 @@ retains its settings, seed, sampled stock/month and direct calibration artifact 
 Assign a new artifact ID when calibration settings or upstream inputs change. Simulation uses a zero
 intercept; an impossible simple total return raises with its family and
 session. Rerolling until a path passes would condition the simulation.
+
+The `nonoverlap_signed` shock protocol supports the fixed parameter points
+in Step 6 of the team pipeline. Outlier and volatility episodes accept an
+arrival only when the previous episode has ended. Outlier shocks and beta
+jumps take their specified absolute magnitudes with independent equiprobable
+signs. Beta jumps remain possible every session. A settings object fixes each
+mechanism's duration and magnitude for that point. A training experiment that
+mixes points must specify the distribution over those settings. The original
+`restart_gaussian` protocol retains its existing generation identity.
+
+### Development pilot results
+
+Pilot `d929437111258b0e` used 2005 for initialization and 2006–2014 for
+development. Of the 500 original stocks, 489 provided usable month-end
+calibration records. The central setting uses a 126-session reference
+half-life. Across 824,937 scoreable stock-days, 13,128 historical errors
+exceeded three prior residual standard deviations in absolute value (1.59%).
+The central simulations produced event rates of 0.28% for background,
+0.90% for stock-specific shocks, 0.67% for higher residual volatility and
+0.29% for beta changes. Extending stock-specific shocks from two to five days
+brought the event rate to 1.70%, while the lag-one correlation of squared
+standardized residuals rose to 0.561 against 0.021 in development data.
+
+Each of the 24 settings reuses the same 32 path families (seed 5293).
+All 768 family–setting combinations passed the simple-return bound check.
+The [central comparison](results/development-pilot/central-vs-real.csv),
+[empirical diagnostics](results/development-pilot/real-development.csv)
+and [scenario results](results/development-pilot/sensitivity.csv) report
+aggregate development diagnostics. The training distribution remains open.
+
+The [reference notebook](../notebooks/development-reference.ipynb) produces
+the calibration input from the project data. The
+[pilot notebook](../notebooks/development-simulator-pilot.ipynb) points to
+the original reference run, `1144d16ea065cc61`. When regenerating that input
+on a different commit, set `reference_run` to the directory printed by the
+reference notebook. Its run identifier includes the checkout revision.
 
 ## 4. Align targets for a model owner
 
