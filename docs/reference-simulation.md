@@ -162,14 +162,24 @@ mixes points must specify the distribution over those settings. The original
 
 Pilot `d929437111258b0e` used 2005 for initialization and 2006–2014 for
 development. Of the 500 original stocks, 489 provided usable month-end
-calibration records. The central setting uses a 126-session reference
-half-life. Across 824,937 scoreable stock-days, 13,128 historical errors
-exceeded three prior residual standard deviations in absolute value (1.59%).
-The central simulations produced event rates of 0.28% for background,
-0.90% for stock-specific shocks, 0.67% for higher residual volatility and
-0.29% for beta changes. Extending stock-specific shocks from two to five days
-brought the event rate to 1.70%, while the lag-one correlation of squared
-standardized residuals rose to 0.561 against 0.021 in development data.
+calibration records. The [coverage audit](acquisition-audit.md) counts 825,001
+valid stock–SPY return pairs in development. Requiring a known, continuing
+status for both legs left 824,937 stock-days with a score under the 126-session
+reference half-life. At each close, the standardized residual *u* measures
+the stock's excess return relative to its fitted response to that day's SPY
+excess return, using the preceding close's coefficients and residual scale.
+
+| Population or shock duration | Stock-days with abs(u) > 3 | Event rate | Lag-one correlation of squared u |
+| --- | ---: | ---: | ---: |
+| Real development returns | 13,128 / 824,937 | 1.59% | 0.021 |
+| Simulated stock-specific shocks, 2 days (central) | 145 / 16,128 | 0.90% | 0.316 |
+| Simulated stock-specific shocks, 5 days | 274 / 16,128 | 1.70% | 0.561 |
+
+Lengthening the simulated stock-specific shock from two to five days brought
+the event rate closer to the historical rate, but made large residuals much
+more persistent than observed. The other central event rates were 0.28% for
+background, 0.67% for higher residual volatility and 0.29% for beta changes.
+The next validation comparison will evaluate hedge error and turnover.
 
 Each of the 24 settings reuses the same 32 path families (seed 5293).
 All 768 family–setting combinations passed the simple-return bound check.
