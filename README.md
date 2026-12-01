@@ -152,7 +152,8 @@ repository root with the project environment selected:
 uv run --locked --no-sync python scripts/check.py
 ```
 
-Use this same command for local development and CI. Git and uv must be
+Use this same command for delivery and CI. During development, run Ruff and
+the tests relevant to the current change. Git and uv must be
 available on `PATH`; Ruff, pytest, and pytest-cov are installed by the default
 `dev` group.
 `--no-sync` prevents the launch command from changing the environment before it
@@ -205,6 +206,28 @@ CI runs must use the shared entry point to retain this scope.
 These checks establish local software behavior and environment consistency;
 they do not validate research assumptions or empirical results. Format changes
 and lint fixes remain explicit development actions rather than check side effects.
+
+### Lightweight pre-commit hook
+
+After selecting and installing the project environment as described above,
+enable the shared native hook once per clone:
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+Keep `uv` on `PATH` and select the intended environment with
+`UV_PROJECT_ENVIRONMENT` when using a shared environment. The hook uses
+`uv run --offline --no-python-downloads --locked --no-sync`; it requires an
+existing environment and never installs dependencies or fixes files.
+It checks staged Python blobs with Ruff lint and format check, using the staged
+`pyproject.toml`, and runs `git diff --cached --check`. Unstaged edits are not
+substituted for the contents being committed. Known credential paths, private
+data/output directories and notebook outputs/attachments are rejected.
+
+The hook does not run pytest or execute notebooks. Delivery and remote CI
+continue to use the full shared checks. Git does not activate hooks when cloning;
+the command above is an explicit local choice.
 
 ## Continuous integration
 

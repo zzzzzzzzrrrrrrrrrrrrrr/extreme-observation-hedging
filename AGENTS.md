@@ -55,8 +55,11 @@ Keep each topic in its designated document rather than repeating it here.
   requests. Instrument selection, cleaning, return definitions, and models
   belong in `src/hedging/`.
 - Notebooks organize experiments and explain results using reusable modules.
-  Keep one executable source per report; rendered files belong in ignored
+  Keep one executable `.ipynb` source per report; rendered files belong in ignored
   `reports/`.
+- Before implementing a new component, establish its responsibility, skeleton
+  location, public interfaces and contracts. Do not retrofit the architecture
+  to justify an implementation.
 - Use the existing path helpers and `pathlib`. Do not hard-code a contributor's
   home directory, modify `sys.path`, or depend on files outside the checkout
   except explicitly configured private inputs.
@@ -85,8 +88,26 @@ Keep each topic in its designated document rather than repeating it here.
   explicit request bounds; paid operations require an agreed cost limit.
 - Do not share open provider clients or concurrently write the same output.
   Follow the lifecycle and concurrency limits in the data-access documentation.
-- Run checks appropriate to the change. Local interface tests establish local
-  behavior; claims about live access require an actual request and its scope.
+- Add tests for concrete requirements, meaningful failure modes, public
+  contracts, architectural invariants or regressions.
+- Reuse existing tests and fixtures. Avoid redundant tests, testing third-party
+  libraries without a project-specific reason, and chasing test counts or
+  coverage percentages.
+- Test observable behavior, not incidental implementation details. Do not
+  constrain normal research experimentation or private module organization.
+- During development, run Ruff and targeted checks. Before delivery, use the
+  shared quality checks; reuse valid evidence when relevant code and environments
+  are unchanged. Keep pre-commit checks lightweight: do not require full pytest,
+  all architecture tests or notebook execution on every commit.
+- Keep routine CI research checks offline and lightweight. Formal experiments,
+  licensed data acquisition and expensive statistical validation are separate.
+  Local checks establish software behavior; live-access claims need an actual
+  request and its scope.
+- Do not expand engineering scope to satisfy self-imposed acceptance criteria.
+  New tools, abstractions, tests and configurations must address an actual
+  project requirement.
+- Stop when agreed acceptance criteria are satisfied. Report unresolved
+  limitations rather than inventing additional tasks.
 - For changed research results, execute the notebook from a clean kernel and
   inspect its outputs. Quarto rendering is optional. Documentation-only edits
   need no market download.

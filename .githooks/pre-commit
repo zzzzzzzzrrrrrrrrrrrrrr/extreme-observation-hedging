@@ -1,0 +1,8 @@
+#!/bin/sh
+# Use the contributor's selected project environment without installing anything.
+project_environment=${UV_PROJECT_ENVIRONMENT:-.venv}
+if [ ! -x "$project_environment/bin/python" ] && [ ! -f "$project_environment/Scripts/python.exe" ]; then
+    echo "Select an existing project environment with UV_PROJECT_ENVIRONMENT before committing." >&2
+    exit 1
+fi
+exec uv run --offline --no-python-downloads --locked --no-sync python scripts/pre_commit.py
