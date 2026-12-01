@@ -50,3 +50,9 @@ An unknown terminal value stays unknown. A security bought for $100, extinguishe
 The notebook's selections exercise engineering paths. A research protocol must freeze the common start, signal fallback, limits and bands, fees and financing, and block length. A per-stock cooldown preserves unrelated events. A calendar-wide cooldown reduces co-occurrence and changes the event population. Per-horizon admission retains more short-window information. Common-longest admission makes horizon populations comparable at the cost of coverage. Mixing horizon scores changes the estimand and requires declared weights.
 
 At permanent exit, `first_tradable_close` clears the surviving SPY leg as soon as it can trade. `after_settlement` leaves hedge exposure while a claim is pending. These choices can produce different returns even for identical beta forecasts. Publish coverage and unresolved claims. A sensitivity bound on unknown liquidation value requires economic assumptions and its own result label. For real-data provenance, RF units, timestamp and corporate-action requirements see the [acquisition audit](acquisition-audit.md#inputs-for-calibration-and-account-replay).
+
+Replay instructions must declare both `limit_low` and `limit_high`; direct
+`Instruction` records carry the same `limits` tuple. Execution checks agreement
+with the account policy. Evaluation requires `source_id`, `market_source_id`,
+`clock_id`, `hedge_id` and the declared funding, bounds, cost and exit fields on
+every result table. Omitting a field from every method does not bypass matching.

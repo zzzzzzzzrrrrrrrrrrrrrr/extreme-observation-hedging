@@ -1,6 +1,7 @@
 """Counterexamples for paired mechanism generation and observable/truth isolation."""
 
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,7 +9,9 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+from hedging.simulation import FamilyRequest, run_monte_carlo
 from hedging.simulation.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.mechanisms import beta_jumps, normal
 
 
 IDS = {"N": 73, "O": 29, "V": 41, "B": 12}
@@ -59,6 +62,10 @@ def test_paths_share_primitive_noise_and_follow_distinct_mechanism_equations(
 ):
     family = simulate_family(
         calibration, settings, family_id="unit", path_ids=IDS, seed=23
+    )
+    # Published pre-refactor digest binds the sampled anchor, draws and all paths.
+    assert family.generation_id == (
+        "4e1c20411ab7219464c090ce65e72c11c40cad70f92c3a0296dad9aa5c807ca3"
     )
     observations = family.history.at_session_closes().set_index(
         ["series_id", "session"]
@@ -123,6 +130,8 @@ def test_paths_share_primitive_noise_and_follow_distinct_mechanism_equations(
     before = family.history.at_session_closes()
     family.truth.loc[:, "true_beta"] = 99
     assert_frame_equal(before, family.history.at_session_closes())
+    with pytest.raises(ValueError, match="changed after delivery"):
+        family.feature_artifact(lambda history: before, feature_spec_id="causal-v1")
 
 
 def test_family_identity_and_variant_order_control_replay(calibration, settings):
@@ -209,7 +218,10 @@ def test_supervision_identity_travels_only_with_training_artifacts(
             return raw
 
         artifact = family.feature_artifact(produce, feature_spec_id="test-v1")
-        assert artifact.attrs == {
+        assert {
+            key: artifact.attrs[key]
+            for key in ("generation_id", "feature_spec_id", "dgp_id", "dgp_version")
+        } == {
             "generation_id": family.generation_id,
             "feature_spec_id": "test-v1",
             "dgp_id": "gaussian",
@@ -291,3 +303,133 @@ def test_return_floor_applies_to_both_total_returns_and_never_clips(
     )
     excess = result.history.at_session_closes().stock_excess
     assert excess.min() < -1 and (excess + 10 >= -1).all()
+
+
+def test_replacing_beta_dynamics_preserves_other_paths_and_shared_draws(
+    calibration, settings
+):
+    # This test law has a known beta offset and no changed residual process.
+    def offset_beta(inputs):
+        path = normal(inputs)
+        return replace(path, beta=path.beta + 0.2)
+
+    scenario = replace(settings, beta_jump_probability=0)
+    requests = [FamilyRequest("replace-beta", 19, IDS)]
+    baseline = partial(simulate_family, calibration, scenario)
+    alternative = partial(
+        simulate_family,
+        calibration,
+        scenario,
+        mechanisms={"B": offset_beta},
+        dgp_id="offset-beta-fixture",
+        dgp_version="offset-0.2/v1",
+        component_settings={"B.beta_offset": 0.2},
+    )
+    (original,) = run_monte_carlo(baseline, requests)
+    (changed,) = run_monte_carlo(alternative, requests)
+    (replayed,) = run_monte_carlo(alternative, requests)
+    assert changed.generation_id == replayed.generation_id != original.generation_id
+    assert original.innovation_group_id == changed.innovation_group_id
+    assert original.history.market_id == changed.history.market_id
+    assert original.history.calendar.clock_id == changed.history.calendar.clock_id
+    pd.testing.assert_index_equal(
+        original.history.series_ids, changed.history.series_ids
+    )
+    old_rows = original.history.at_session_closes().set_index(["series_id", "session"])
+    new_rows = changed.history.at_session_closes().set_index(["series_id", "session"])
+    ids = original.path_manifest.set_index("mechanism").series_id
+    for mechanism in ("N", "O", "V"):
+        assert_frame_equal(old_rows.loc[ids[mechanism]], new_rows.loc[ids[mechanism]])
+        assert_frame_equal(
+            original.truth.query("mechanism == @mechanism"),
+            changed.truth.query("mechanism == @mechanism"),
+        )
+    beta_path = new_rows.loc[ids["B"]]
+    np.testing.assert_allclose(
+        beta_path.stock_excess - old_rows.loc[ids["B"]].stock_excess,
+        0.2 * beta_path.market_excess,
+        atol=1e-17,
+    )
+    assert original.base_beta == changed.base_beta
+    assert original.source_session == changed.source_session
+    assert original.source_series_id == changed.source_series_id
+    with pytest.raises(ValueError, match="explicit changed DGP"):
+        run_monte_carlo(partial(baseline, mechanisms={"B": offset_beta}), requests)
+    with pytest.raises(ValueError, match="explicit component_settings"):
+        run_monte_carlo(partial(alternative, component_settings=None), requests)
+
+
+def test_custom_parameters_bind_generation_even_when_no_shock_is_realized(
+    calibration, settings
+):
+    requests = [FamilyRequest("quiet-custom", 19, IDS)]
+
+    def configured(half_life):
+        parameters = {"B.probability": 0.0, "B.sd": 0.2, "B.half_life": half_life}
+        generator = partial(
+            simulate_family,
+            calibration,
+            settings,
+            mechanisms={
+                "B": partial(beta_jumps, probability=0, sd=0.2, half_life=half_life)
+            },
+            dgp_id="quiet-custom-fixture",
+            dgp_version="v1",
+            component_settings=parameters,
+        )
+        (output,) = run_monte_carlo(generator, requests)
+        parameters["B.half_life"] = 99
+        assert output.component_settings["B.half_life"] == half_life
+        return output
+
+    short, long = configured(3), configured(12)
+    assert_frame_equal(
+        short.history.at_session_closes(), long.history.at_session_closes()
+    )
+    assert_frame_equal(short.truth, long.truth)
+    assert short.generation_id != long.generation_id
+    assert short.innovation_group_id == long.innovation_group_id
+
+
+def test_innovation_distribution_is_composed_without_changing_the_family_caller(
+    calibration, settings
+):
+    # Unit-variance Rademacher draws exercise distribution replacement without
+    # adding another production DGP or assuming Gaussian tail behavior.
+    def rademacher(rng, size):
+        return np.where(rng.random(size) < 0.5, -1.0, 1.0)
+
+    generator = partial(
+        simulate_family,
+        calibration,
+        settings,
+        innovations=rademacher,
+        dgp_id="rademacher-fixture",
+        dgp_version="v1",
+        component_settings={},
+    )
+    requests = [FamilyRequest("distribution", 23, IDS)]
+    (output,) = run_monte_carlo(generator, requests)
+    (gaussian,) = run_monte_carlo(
+        partial(simulate_family, calibration, settings), requests
+    )
+    assert output.history.market_id != gaussian.history.market_id
+    assert output.innovation_group_id == gaussian.innovation_group_id
+    rows = output.history.at_session_closes()
+    ids = output.path_manifest.set_index("mechanism").series_id
+    background = rows.loc[rows.series_id.eq(ids["N"])]
+    np.testing.assert_array_equal(np.abs(background.market_excess), 0.01)
+    np.testing.assert_allclose(
+        np.abs(background.stock_excess - 1.25 * background.market_excess),
+        0.003,
+        atol=1e-17,
+    )
+    b_truth = output.truth.loc[output.truth.mechanism.eq("B")]
+    np.testing.assert_allclose(
+        np.abs(b_truth.loc[b_truth.shock_start, "beta_jump"]), settings.beta_jump_sd
+    )
+    with pytest.raises(ValueError, match="explicit changed DGP"):
+        run_monte_carlo(
+            partial(simulate_family, calibration, settings, innovations=rademacher),
+            requests,
+        )

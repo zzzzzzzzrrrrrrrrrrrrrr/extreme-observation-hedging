@@ -1,7 +1,7 @@
 """Frozen family splits and clock-aligned supervision for simulated paths."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import hashlib
 from numbers import Integral
 from types import MappingProxyType
@@ -11,7 +11,13 @@ import pandas as pd
 
 from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar
-from .simulation.contracts import GENERATION_FIELDS, MANIFEST_FIELDS, TRUTH_FIELDS
+from hedging.domain.artifacts import content_digest
+from .simulation.contracts import (
+    GENERATION_FIELDS,
+    MANIFEST_FIELDS,
+    TRUTH_FIELDS,
+    verify_simulation_frame,
+)
 
 __all__ = [
     "SPLIT_NAMES",
@@ -192,6 +198,22 @@ class SupervisedSamples:
     dgp_id: str
     dgp_version: str
 
+    def __post_init__(self):
+        object.__setattr__(self, "features", self.features.copy(deep=True))
+        object.__setattr__(self, "targets", self.targets.copy(deep=True))
+        object.__setattr__(self, "_content_id", self._digest())
+
+    def _digest(self):
+        return content_digest(*(getattr(self, f.name) for f in fields(self)))
+
+    @property
+    def content_id(self):
+        return self._content_id
+
+    def verify(self):
+        if self._digest() != self.content_id:
+            raise ValueError("Supervised samples changed after delivery")
+
 
 def _keyed_rows(frame, columns, calendar):
     rows = frame.loc[:, columns].copy()
@@ -225,6 +247,7 @@ def build_samples(
     truth: pd.DataFrame,
     calendar: TradingCalendar,
     *,
+    reference: pd.DataFrame,
     feature_columns: tuple[str, ...],
     plan: SamplePlan,
     path_ids=None,
@@ -234,8 +257,8 @@ def build_samples(
 ) -> SupervisedSamples:
     """Align a batch of paths that share a clock and inclusive sample bounds.
 
-    Supply the observable schema published by the feature producer. It includes
-    beta_before so the same signal can support levels or corrections.
+    Supply the observable schema and an independently keyed reference beta.
+    The anchor need not be selected as a predictor. If selected, both copies agree.
     Pass the simulator's first eligible session (or a later start) to exclude
     warm-up. last_signal ends the signal sample; last_target is the latest
     permitted label. These independently specified boundaries allow an embargo
@@ -254,7 +277,8 @@ def build_samples(
         raise ValueError("The alignment clock differs from the frozen path clock")
     # Both producer stamps are checked against an independent generation plan.
     # Handle different generations in separate calls, then verify the delivery.
-    for frame in (features, truth):
+    for frame in (features, truth, reference):
+        verify_simulation_frame(frame)
         for key in GENERATION_FIELDS:
             value = frame.attrs.get(key)
             if not isinstance(value, str) or any(
@@ -300,7 +324,7 @@ def build_samples(
         "is_warmup",
     }
     if (
-        "beta_before" not in names
+        not names
         or not all(isinstance(name, str) and name.strip() for name in names)
         or len(set(names)) != len(names)
         or forbidden.intersection(names)
@@ -310,7 +334,7 @@ def build_samples(
         )
     ):
         raise ValueError(
-            "Declare unique observable feature columns including beta_before; keep truth and sample metadata separate"
+            "Declare unique observable feature columns; keep truth and sample metadata separate"
         )
     signal_columns = [*_KEYS, *names]
     if not features.columns.is_unique or set(features.columns) != set(signal_columns):
@@ -383,7 +407,17 @@ def build_samples(
     )
     target["split"] = target["family_id"].map(dict(plan.family_splits))
     target["class_available"] = True
-    target["beta_before"] = _beta_values(x["beta_before"])
+    ref = _keyed_rows(reference, [*_KEYS, "beta_before"], calendar)
+    ref = x[_KEYS].merge(
+        ref, on=_KEYS, how="left", validate="one_to_one", indicator=True
+    )
+    if not ref["_merge"].eq("both").all():
+        raise ValueError("Reference anchor must cover every requested signal key")
+    target["beta_before"] = _beta_values(ref["beta_before"])
+    if "beta_before" in names and not np.array_equal(
+        _beta_values(x["beta_before"]), target["beta_before"].to_numpy(), equal_nan=True
+    ):
+        raise ValueError("Reference predictor differs from the explicit anchor")
     target["reference_available"] = target["beta_before"].notna()
     label_rows = y.loc[y["position"].between(first + 2, min(cutoff, last + 3))]
     beta_by_key = label_rows.set_index(["series_id", "position"])["true_beta"]
@@ -465,6 +499,7 @@ def verify_sample_delivery(
         windows = dict.fromkeys(expected, windows)
     received = set()
     for batch in batches:
+        batch.verify()
         if batch.plan_id != plan.plan_id:
             raise ValueError(
                 "Sample batches do not share the frozen generation/split plan"

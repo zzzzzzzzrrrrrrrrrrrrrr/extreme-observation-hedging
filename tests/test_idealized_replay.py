@@ -37,6 +37,8 @@ def test_nontrading_expiry_and_unknown_terminal_use_actual_prior_coefficient():
             target_session=dates[2:6],
             target_ratio=[0.7, 1.5, 0.9, 0.3],
             band=0.25,
+            limit_low=-1.0,
+            limit_high=2.0,
             status="available",
         )
     )

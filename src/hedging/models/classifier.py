@@ -1,4 +1,4 @@
-"""Weighted multinomial logistic baseline for the named mechanisms."""
+"""Classifier admission, fitting and named probability delivery."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -8,8 +8,10 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import MECHANISMS
-from ._fitting import _admitted, _fit_inputs, _fit_scaled, _prior
+from ._fitting import _admitted, _fit_inputs, _prior
 from .contracts import (
+    ClassifierAlgorithm,
+    ClassifierPredictor,
     Experiment,
     Probabilities,
     Signals,
@@ -19,7 +21,6 @@ from .contracts import (
 )
 
 if TYPE_CHECKING:
-    from sklearn.pipeline import Pipeline
     from .training import TrainingPopulation
 
 __all__ = ["fit_classifier", "FittedClassifier"]
@@ -31,8 +32,8 @@ class FittedClassifier:
     training_population_id: str
     model_id: str
     predictors: tuple[str, ...]
-    regularization: float
-    model: "Pipeline"
+    algorithm: ClassifierAlgorithm
+    _predictor: ClassifierPredictor
     training_prior: Mapping[str, float]
     admitted: pd.DataFrame
     feature_columns: tuple[str, ...] = field(kw_only=True)
@@ -55,9 +56,11 @@ class FittedClassifier:
         rows["status"] = np.where(valid, "available", "missing_features")
         rows[list(MECHANISMS)] = np.nan
         if valid.any():
-            # The estimator uses its own class order (typically alphabetical).
-            rows.loc[valid, list(self.model.classes_)] = self.model.predict_proba(
-                x[valid]
+            probabilities = self._predictor.predict(x[valid])
+            if set(probabilities) != set(MECHANISMS):
+                raise ValueError("Classifier predictions must name all N/O/V/B states")
+            rows.loc[valid, list(MECHANISMS)] = np.column_stack(
+                [probabilities[state] for state in MECHANISMS]
             )
         return Probabilities(
             signals,
@@ -72,33 +75,28 @@ class FittedClassifier:
 def fit_classifier(
     population: "TrainingPopulation",
     *,
+    algorithm: ClassifierAlgorithm,
     predictors: Iterable[str],
-    regularization: float,
     model_id: str,
 ) -> FittedClassifier:
-    """Fit multinomial logistic NLL plus one-half the L2 penalty on slopes."""
-    from sklearn.linear_model import LogisticRegression
-
+    """Fit a configured classifier on verified, complete labeled training windows."""
     predictors = tuple(predictors)
-    x, labels, weights, complete = _fit_inputs(
-        population, predictors, regularization, model_id
-    )
+    x, labels, weights, complete = _fit_inputs(population, predictors, model_id)
     prior = _prior(labels[complete], weights[complete])
     if min(prior.values()) <= 0:
         raise ValueError(
             "All four mechanisms need positive classifier training support"
         )
-    estimator = LogisticRegression(
-        C=1.0 / regularization, solver="lbfgs", tol=1e-10, max_iter=1000
+    predictor = algorithm.fit(
+        x[complete], labels[complete], sample_weight=weights[complete]
     )
-    model = _fit_scaled(estimator, x[complete], labels[complete], weights[complete])
     return FittedClassifier(
         population.experiment,
         population.population_id,
         model_id,
         predictors,
-        regularization,
-        model,
+        algorithm,
+        predictor,
         prior,
         _admitted(population, complete, weights[complete]),
         feature_columns=population.feature_columns,

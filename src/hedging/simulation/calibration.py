@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import PairSelection
-from hedging.reference import ReferenceResult, ReferenceSettings
+from hedging.reference import ReferenceResult, ReferenceSpecification
 
 __all__ = [
     "CalibrationPeriod",
@@ -64,7 +64,7 @@ class CalibrationResult:
     period: CalibrationPeriod
     settings: CalibrationSettings
     selection: PairSelection
-    reference_settings: ReferenceSettings
+    reference_specification: ReferenceSpecification
     residual_selection: PairSelection
     update_selection: PairSelection
 
@@ -236,7 +236,7 @@ def calibrate_simulator(
         period=period,
         settings=settings,
         selection=selection,
-        reference_settings=reference.settings,
+        reference_specification=reference.specification,
         residual_selection=reference.residual_selection,
         update_selection=reference.update_selection,
     )

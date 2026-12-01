@@ -125,7 +125,7 @@ The [oracle check](../tests/test_model_handoff.py) exercises the M2 clock and
 public feature vocabulary and checks the fixture by exact decimal arithmetic.
 M3 component owners can compare their own outputs with the same stored values.
 
-## Run the M3 baseline
+## Compose reusable model components
 
 Run the Python blocks in the [reference and simulation guide](reference-simulation.md) first. They create small synthetic families, causal features, an independent forecast clock and a frozen plan. The parameters and IDs below describe an engineering example. A formal experiment supplies its own versioned choices.
 
@@ -135,6 +135,8 @@ from hedging.models.training import prepare_population
 from hedging.models.classifier import fit_classifier
 from hedging.models.experts import fit_experts
 from hedging.models.direct import fit_direct
+from hedging.models.classifiers import LogisticClassifier, GaussianNaiveBayes
+from hedging.models.regressors import RidgeRegressor
 from hedging.models.probabilities import fit_temperature, adjust_prior
 from hedging.models.combination import combine_forecasts
 
@@ -147,7 +149,7 @@ def population_for(role):
         if plan.family_splits[owner] != role:
             continue
         observable = generated.feature_artifact(observable_features, feature_spec_id=feature_spec)
-        batch = build_samples(observable, generated.truth, generated.history.calendar,
+        batch = build_samples(observable, generated.truth, generated.history.calendar, reference=observable,
                               plan=plan, path_ids=generated.path_manifest.series_id,
                               feature_columns=FEATURE_COLUMNS, first_signal=window[0],
                               last_signal=window[1], last_target=window[2])
@@ -158,11 +160,12 @@ def population_for(role):
 training = population_for("training")
 calibration = population_for("probability_calibration")
 predictors = ("beta_before", "market_excess")
-inputs = dict(predictors=predictors, regularization=0.2)
+inputs = dict(predictors=predictors)
+algorithm = LogisticClassifier(regularization=0.2)  # Or GaussianNaiveBayes(1e-9).
 target = {"N": 0.4, "O": 0.25, "V": 0.25, "B": 0.1}
-classifier = fit_classifier(training, model_id="toy-logit-v1", **inputs)
-experts = fit_experts(training, model_id="toy-experts-v1", **inputs)
-direct = fit_direct(training, model_id="toy-direct-v1", target_prior=target,
+classifier = fit_classifier(training, algorithm=algorithm, model_id="toy-logit-v1", **inputs)
+experts = fit_experts(training, algorithm=RidgeRegressor(0.2), model_id="toy-experts-v1", **inputs)
+direct = fit_direct(training, algorithm=RidgeRegressor(0.2), model_id="toy-direct-v1", target_prior=target,
                     target_prior_id="toy-prior", **inputs)
 calibrator = fit_temperature(calibration,
                              [classifier.predict(s) for s in calibration.signals()],
@@ -179,7 +182,11 @@ direct_forecast = direct.predict(signals)
 print(mixture.rows[["signal_session", "horizon", "target_session", "status", "beta_level"]].tail())
 ```
 
-The fitters accept the explicitly declared common feature delivery and select a prespecified list of observable predictors. Use the same declared information set for primary comparisons. Each fit standardizes predictors on its own positively weighted training rows, keeps the scaler and estimates together, and uses an unpenalized intercept. The classifier minimizes weighted mean multinomial log loss with an L2 slope penalty. Each ridge head minimizes weighted mean squared error plus its specified slope penalty. A common rescaling of weights preserves the fitted values. A model ID versions the actual fit, predictor choices and transformation.
+The same fit/predict calls accept alternative algorithms through construction bindings. Classifiers implement `ClassifierAlgorithm.fit` and return named `ClassifierPredictor.predict` probabilities; regressors implement the corresponding numeric interfaces in `hedging.models.contracts`. Experts accept one algorithm or an exact `(horizon, mechanism)` mapping; direct models accept one algorithm or an exact horizon mapping. Each head fits independently.
+
+`Signals.rows` may additionally carry `beta_before` as an observable reference anchor even when it is excluded from `feature_columns`. `reference_beta` exposes that anchor explicitly; correction heads and revision targets require it. Classifiers and direct level predictors do not.
+
+The fitters accept the explicitly declared common feature delivery and select a prespecified list of observable predictors. Use the same declared information set for primary comparisons. Logistic and Ridge standardize their positively weighted training rows and retain an unpenalized intercept. Gaussian NB owns its unscaled weighted moments. No common lifecycle requires a particular preprocessing pipeline. The classifier minimizes weighted mean multinomial log loss with an L2 slope penalty. Each ridge head minimizes weighted mean squared error plus its specified slope penalty. A common rescaling of weights preserves the fitted values. A model ID versions the actual fit, predictor choices and transformation.
 
 Predictors must be complete on an admitted row. B also requires the prior reference beta to construct its correction and publish its level. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
 

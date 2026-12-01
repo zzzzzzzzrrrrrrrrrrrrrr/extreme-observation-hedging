@@ -1,13 +1,20 @@
 """Producer handoff for a family of paths with fixed N/O/V/B labels."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import pandas as pd
 
 from hedging.domain import ObservationHistory
+from hedging.domain.artifacts import content_digest
 
-__all__ = ["SimulationOutput", "GENERATION_FIELDS", "MANIFEST_FIELDS", "TRUTH_FIELDS"]
+__all__ = [
+    "SimulationOutput",
+    "GENERATION_FIELDS",
+    "MANIFEST_FIELDS",
+    "TRUTH_FIELDS",
+    "verify_simulation_frame",
+]
 
 GENERATION_FIELDS = ("generation_id", "dgp_id", "dgp_version")
 TRUTH_FIELDS = ("series_id", "session", "family_id", "mechanism", "true_beta")
@@ -28,14 +35,34 @@ MANIFEST_FIELDS = (
 
 def _stamp(frame, source):
     """Stamp fresh producer output or check a previously stamped frame."""
+    verify_simulation_frame(frame)
     recorded = {key: frame.attrs[key] for key in source if key in frame.attrs}
     if recorded and recorded != source:
         raise ValueError(
             "Frame has a different generation or incomplete DGP provenance"
         )
-    result = frame.copy(deep=False)
+    result = frame.copy(deep=True)
+    result.attrs.pop("delivery_content_id", None)
     result.attrs.update(source)
+    result.attrs["delivery_content_id"] = content_digest(result)
     return result
+
+
+def verify_simulation_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Verify and return an unsealed view for explicit projection or revision.
+
+    Source stamps survive; a projected frame must not inherit the parent's seal.
+    Raw caller-owned frames are trusted inputs, not authenticated deliveries.
+    """
+    recorded = frame.attrs.get("delivery_content_id")
+    projected = frame.copy(deep=False)
+    projected.attrs = {
+        k: v for k, v in frame.attrs.items() if k != "delivery_content_id"
+    }
+    if recorded is not None:
+        if content_digest(projected) != recorded:
+            raise ValueError("Simulation frame changed after delivery")
+    return projected
 
 
 @dataclass(frozen=True)
@@ -98,6 +125,30 @@ class SimulationOutput:
             )
         object.__setattr__(self, "truth", _stamp(self.truth, source))
         object.__setattr__(self, "path_manifest", manifest.assign(**lineage))
+        self._content_id: str
+        object.__setattr__(self, "_content_id", self._digest())
+
+    def _digest(self) -> str:
+        return content_digest(
+            *(
+                getattr(self, f.name)
+                for f in fields(self)
+                if f.name not in {"history", "truth", "path_manifest"}
+            ),
+            self.history.calendar.clock_id,
+            self.history.market_id,
+            self.history.at_session_closes(),
+            self.truth,
+            self.path_manifest,
+        )
+
+    @property
+    def content_id(self) -> str:
+        return self._content_id
+
+    def verify(self) -> None:
+        if self._digest() != self.content_id:
+            raise ValueError("Simulation output changed after delivery")
 
     def _source(self):
         return {key: getattr(self, key) for key in GENERATION_FIELDS}
@@ -109,6 +160,7 @@ class SimulationOutput:
         feature_spec_id: str,
     ) -> pd.DataFrame:
         """Run the observable feature producer and bind its result for supervision."""
+        self.verify()
         if not isinstance(feature_spec_id, str) or not feature_spec_id.strip():
             raise ValueError("Supply a versioned feature specification")
         features = compute(self.history)
@@ -118,6 +170,6 @@ class SimulationOutput:
             raise ValueError(
                 "Feature producer returned a different feature specification"
             )
-        result = _stamp(features, self._source())
-        result.attrs["feature_spec_id"] = feature_spec_id
-        return result
+        features = features.copy()
+        features.attrs["feature_spec_id"] = feature_spec_id
+        return _stamp(features, self._source())

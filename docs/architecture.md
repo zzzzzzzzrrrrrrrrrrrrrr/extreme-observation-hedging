@@ -1,9 +1,10 @@
 # Research Software Architecture
 
 This is the code map and boundary contract for collaborative hedge research.
-Shared infrastructure owns data meaning and accounting; researchers choose
-algorithms, causal features and experiment parameters. Low coupling, cohesive
-ownership and information hiding let those choices evolve independently.
+The stable core owns data meaning, clocks, sample integrity and accounting.
+Reusable research components own validated algorithms and fitted state;
+notebooks select, configure and compose them. Boundaries follow knowledge and
+reasons for change, so ordinary research choices stay local to their owners.
 The [research design](research-design.md) is authoritative for mathematics,
 samples and statistical protocols. Commands belong in the [README](../README.md).
 
@@ -19,15 +20,20 @@ src/
     simulation/
       contracts.py         SimulationOutput delivery boundary
       calibration.py       development-only baseline DGP calibration
-      gaussian.py          baseline generator and its parameters
+      monte_carlo.py       common family requests and generator invocation
+      gaussian.py          paired baseline law and scenario composition
+      innovations.py       innovation sampler contract and normal baseline
+      mechanisms.py        independently composable N/O/V/B dynamics
     samples.py             path lives, frozen family splits and supervision
     models/
       contracts.py         observable inputs and prediction records
       training.py          verified training populations and weights
-      classifier.py        candidate Model A
-      experts.py           candidate Model B
-      direct.py            candidate direct benchmark
-      _fitting.py          private helpers shared by the baseline fitters
+      classifier.py        common classification admission and lifecycle
+      experts.py           named state/horizon correction heads
+      direct.py            horizon-specific level heads and weights
+      classifiers/         independent Logistic and Gaussian NB algorithms
+      regressors/          reusable regression algorithms, initially Ridge
+      _fitting.py          shared admission helpers; optional baseline scaling
       probabilities.py     calibration and prior adjustment
       combination.py       probability-weighted beta levels
       reference.py         historical reference forecast adapter
@@ -58,8 +64,8 @@ count does not define a subsystem boundary.
 | `finance_data_access.DataAccess` and adapters | Explicit provider requests and client lifecycle | Cohort selection or research cleaning |
 | `hedging.domain`: `TradingCalendar`, `ObservationHistory`, `PairSelection`, `prepare_observations`, `MECHANISMS` | Observation facts, information availability, clock and N/O/V/B names | Estimator readiness or trading decisions |
 | `hedging.real_data`: `prepare_ciz_observations`, `load_study_observations`; public cohort modules | Provider flag interpretation, identity checks, session preparation and fixed-cohort verification | Reference estimation or simulation |
-| `hedging.reference` | Before estimate, current prediction residual, after estimate and causal features | Truth, model fitting or execution |
-| `hedging.simulation.SimulationOutput`; concrete DGP modules | Separated observations/truth, source and requested path lives; each DGP owns its law/calibration | Feature definitions or model selection |
+| `hedging.reference` | Algorithm-neutral reference results/specification; candidate sequential estimation and causal features | Truth, model fitting or execution |
+| `hedging.simulation`: `SimulationOutput`, `run_monte_carlo`; concrete DGP modules | Common family delivery; each DGP composes its law, innovations and state mechanisms | Feature definitions or model selection |
 | `hedging.samples` | Frozen family roles, expected sample schedule, target alignment and delivery completeness | Fitting, model transforms or real inference |
 | `hedging.models`: `Experiment`, `Signals`, `ReferenceInputs`, `Probabilities`, `ExpertLevels`, `Forecasts`; public fit/calibration functions | Prediction contracts and algorithm-specific parameters/transforms; independent A, B and direct fits | Portfolio constraints or account state |
 | `hedging.strategy`: `revision_targets`, `hedge_instructions`, `replay_shares`, `replay_returns`; public accounting/execution/ledger modules | Targets, execution and accounting, each with a distinct owner | Re-estimating forecasts or selecting experiment settings |
@@ -111,15 +117,17 @@ fields and calls live in the [observation guide](observations.md),
 | --- | --- |
 | Observation | Unique series/session on a declared market clock, actual market identity, decimal simple/excess returns, RF and information availability. Missing rows, unavailable returns, terminal facts and selection rules are distinct. Caller supplies data and explicit access bounds. |
 | Reference | Before estimate uses earlier available observations; the current residual is computed once; after estimate reports whether the pair updated it. Readiness is separate from selection. |
-| Features / `Signals` | Explicit ordered feature columns bound to a feature specification, keyed by series and signal session. The supplied default set is a candidate, not a permanent vocabulary. Numeric/boolean values permit explicit missingness; truth, family/split identity and provenance cannot be predictors. |
+| Features / `Signals` | Explicit ordered predictor columns and version, keyed by series and signal session. An optional `beta_before` anchor is separate from predictor selection; correction heads and revision targets require it explicitly. Truth, family/split identity and provenance cannot be predictors. |
 | Simulation / samples | Observations and truth are separate. Source, DGP/version, clock and feature specification agree. Requested path lives and sample windows are independent of delivered rows. Frozen family roles prevent batch contamination; availability is target-specific. |
 | Prediction | N/O/V/B matched by name. Raw, calibrated and target-adjusted probabilities carry effective source priors. Experts publish beta levels, adding the reference back when fitted to corrections. Forecasts identify signal, target, horizon, method, source and availability; no position clipping. |
 | Instruction / execution | Formation and valid execution closes, target, limits and band. Orders, fills and holdings are distinct. Ratio/band use SPY dollars per stock notional; SPY shares are short-positive. Monetary amounts, prices, quantities, decimal returns and basis-point costs retain distinct units. |
 | Evaluation | Independently scheduled keys accompany outcomes and protocol/source identity. Expected unavailability, abnormal missingness and omitted calculations differ. Retain per-observation results for independent summary changes. |
 
-Changing values, schema, versions or weights after binding an artifact is
-checked at delivery. New features require a new specification and downstream
-refits, not changes to execution/evaluation. A model owns its fitted transforms.
+Simulation, supervised sample, population and prediction records bind content
+at construction. Verify before consuming or projecting a published record;
+explicitly construct a new record for revised data. Provenance strings alone
+do not authenticate arbitrary external DataFrames. New features require a new
+specification and refits, not changes to execution/evaluation. Models own transforms.
 Software compatibility does not establish statistical validity.
 
 ## Dependency Boundaries
@@ -134,10 +142,10 @@ Python imports point from a consumer to the public contracts it needs:
 - Samples use domain and simulation contracts. Model contracts use domain and
   the supplied reference feature vocabulary; training assembly may use samples.
   Inference cannot import truth, generators or training assembly.
-- Concrete models may use prediction contracts, verified populations and common
-  fitting helpers, but cannot import another model's implementation. DGP owners
-  likewise cannot import another DGP's internals. Internal files of one owner
-  may depend on one another.
+- Role lifecycles use prediction/algorithm contracts and fitting helpers, never
+  concrete algorithms. Algorithm owners are independent, including siblings in
+  a role package. Monte Carlo uses generator contracts, not concrete laws; a DGP
+  composes innovation/mechanism public interfaces. Private helpers stay local.
 - Probability calibration and combination use prediction records, not fitted
   algorithms. Decision uses forecast contracts. Execution and Ledger each use
   accounting records and cannot import or call each other.
@@ -179,16 +187,30 @@ changes P&L.
 
 ## Extension Points
 
-Fit another classifier in a notebook and publish `Probabilities`, or publish
-`ExpertLevels` / `Forecasts` from an independent beta model. Calibration,
-combination, decision and replay remain unchanged. Reusable implementations
-can live under `models/<owner>.py` or `models/<owner>/`; private file organization
-is local to that owner.
+For the same research role, replacement changes only implementation-owned code
+and construction/configuration bindings. Common lifecycle callers and unrelated
+consumers stay unchanged; they must not branch on concrete algorithm types or
+access estimator internals. Classification algorithms own `fit`/named prediction;
+regression algorithms own `fit`/numeric prediction. A role retains admission,
+weights, availability and public artifact production. For example:
+
+```python
+fitted = fit_classifier(population, algorithm=chosen_algorithm,
+                        predictors=predictors, model_id=model_id)
+raw = fitted.predict(signals)  # Same caller for Logistic and Gaussian NB.
+outputs = run_monte_carlo(chosen_generator, requests)
+```
+
+Experts can bind regressors by named state/horizon; direct heads by horizon.
+Preprocessing belongs to each algorithm, not a compulsory shared pipeline.
 
 A causal feature producer accepts observable history/reference outputs, declares
 its columns and version, and feeds the same sample/Signals boundary. Demonstrate
 future-perturbation invariance and keep metadata out of predictors. An independent
 DGP returns `SimulationOutput` with requested lives, source and separate truth.
+Compatible laws compose innovations and N/O/V/B mechanisms independently; a
+B-only change preserves other mechanisms and shared draws. Alternative laws
+declare distinct source versions and retain shared-innovation family identity.
 Changing DGP or feature specification invalidates dependent fits/calibration
 even when interfaces remain compatible.
 

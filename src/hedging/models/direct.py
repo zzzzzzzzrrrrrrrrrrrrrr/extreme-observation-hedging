@@ -1,4 +1,4 @@
-"""Direct beta-level ridge benchmarks weighted separately for each horizon."""
+"""Direct beta-level fitting and delivery with horizon-specific target weights."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -13,10 +13,17 @@ from ._fitting import (
     _horizon_labels,
     _prediction_grid,
     _prior,
-    _ridge,
     _unit_weights,
 )
-from .contracts import Experiment, Forecasts, Signals, _NamedPrior, probability_vector
+from .contracts import (
+    Experiment,
+    Forecasts,
+    RegressorAlgorithm,
+    RegressorPredictor,
+    Signals,
+    _NamedPrior,
+    probability_vector,
+)
 
 if TYPE_CHECKING:
     from .training import TrainingPopulation
@@ -30,8 +37,8 @@ class FittedDirect:
     training_population_id: str
     model_id: str
     predictors: tuple[str, ...]
-    regularization: float
-    heads: dict
+    algorithms: Mapping[int, RegressorAlgorithm]
+    _heads: Mapping[int, RegressorPredictor]
     base_priors: dict
     target_prior: Mapping[str, float]
     target_prior_id: str
@@ -52,7 +59,7 @@ class FittedDirect:
             signals, self.predictors, self.experiment, self.feature_columns
         )
         grid["beta_level"] = np.nan
-        for horizon, head in self.heads.items():
+        for horizon, head in self._heads.items():
             mask = (
                 grid["status"].eq("available") & grid["horizon"].eq(horizon)
             ).to_numpy()
@@ -75,17 +82,22 @@ class FittedDirect:
 def fit_direct(
     population: "TrainingPopulation",
     *,
+    algorithm: RegressorAlgorithm | Mapping[int, RegressorAlgorithm],
     predictors: Iterable[str],
-    regularization: float,
     model_id: str,
     target_prior: Mapping[str, float],
     target_prior_id: str,
 ) -> FittedDirect:
-    """Fit horizon-specific beta levels using mean target-weighted MSE plus L2."""
-    predictors = tuple(predictors)
-    x, labels, weights, complete = _fit_inputs(
-        population, predictors, regularization, model_id
+    """Fit direct levels with one configuration or explicit horizon choices."""
+    algorithms: Mapping[int, RegressorAlgorithm] = (
+        dict(algorithm)
+        if isinstance(algorithm, Mapping)
+        else dict.fromkeys((2, 3), algorithm)
     )
+    if set(algorithms) != {2, 3}:
+        raise ValueError("Specify a direct algorithm for each horizon")
+    predictors = tuple(predictors)
+    x, labels, weights, complete = _fit_inputs(population, predictors, model_id)
     if not isinstance(target_prior_id, str) or not target_prior_id.strip():
         raise ValueError("Supply the target prior ID")
     target: dict[str, float] = dict(
@@ -107,7 +119,9 @@ def fit_direct(
             if mass > 0:
                 members = labels[ready] == state
                 effective[members] = _unit_weights(base[members]) * mass
-        heads[horizon] = _ridge(x[ready], level[ready], effective, regularization)
+        heads[horizon] = algorithms[horizon].fit(
+            x[ready], level[ready], sample_weight=effective
+        )
         priors[horizon] = prior
         admitted[horizon] = _admitted(population, ready, effective, horizon)
     return FittedDirect(
@@ -115,7 +129,7 @@ def fit_direct(
         population.population_id,
         model_id,
         predictors,
-        regularization,
+        algorithms,
         heads,
         priors,
         target,

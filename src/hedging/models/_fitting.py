@@ -22,7 +22,19 @@ def _prior(labels, weights):
     return {state: float(unit[labels == state].sum()) for state in MECHANISMS}
 
 
-def _fit_inputs(population, predictors, regularization, model_id):
+def _regularization(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not np.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(
+            "Supply positive finite regularization on the mean weighted loss"
+        )
+
+
+def _fit_inputs(population, predictors, model_id):
     if (
         population.role != "training"
         or not population.targets["split"].eq("training").all()
@@ -31,15 +43,6 @@ def _fit_inputs(population, predictors, regularization, model_id):
     population.verify()
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("Supply the versioned fitted model ID")
-    if (
-        isinstance(regularization, bool)
-        or not isinstance(regularization, Real)
-        or not np.isfinite(regularization)
-        or regularization <= 0
-    ):
-        raise ValueError(
-            "Supply positive finite regularization on the mean weighted loss"
-        )
     x = observable_matrix(
         population.features, predictors, feature_columns=population.feature_columns
     )
@@ -73,13 +76,7 @@ def _fit_scaled(estimator, x, y, weights):
     return pipeline
 
 
-def _ridge(x, y, weights, regularization):
-    from sklearn.linear_model import Ridge
-
-    return _fit_scaled(Ridge(alpha=regularization, solver="svd"), x, y, weights)
-
-
-def _admitted(population, mask, effective, horizon=None):
+def _admitted(population, mask, effective, horizon=None, *, reference=None):
     audit = population.audit.loc[mask].copy()
     targets = population.targets.loc[mask]
     audit["mechanism"] = targets["mechanism"]
@@ -89,7 +86,8 @@ def _admitted(population, mask, effective, horizon=None):
         audit["horizon"] = horizon
         audit["target_session"] = targets[f"target_session_{horizon}"]
         audit["future_beta"] = targets[f"future_beta_{horizon}"]
-        audit["beta_before"] = population.features.loc[mask, "beta_before"]
+    if reference is not None:
+        audit["beta_before"] = reference
     return audit.reset_index(drop=True)
 
 

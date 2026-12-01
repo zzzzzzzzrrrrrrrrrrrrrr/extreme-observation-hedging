@@ -217,6 +217,17 @@ def test_date_first_risk_and_account_cash_have_separate_coverage():
     clock = TradingCalendar([10, 11, 15])
     expected = expected_sessions(clock, ["A", "B"], first=10, last=15)
     rows = expected.assign(
+        source_id="synthetic-v1",
+        market_source_id="synthetic-market-v1",
+        hedge_id="SPY",
+        initial_cash=100.0,
+        initial_ratio=0.0,
+        limit_low=-2.0,
+        limit_high=2.0,
+        stock_cost_bps=0.0,
+        hedge_cost_bps=0.0,
+        exit_hedge="first_tradable_close",
+        claim_rf="unspecified",
         capability="share_and_cash",
         status=[
             "no_opening_exposure",
@@ -420,6 +431,17 @@ def test_return_only_results_publish_risk_and_the_proxy_and_reject_mixed_books()
         source_id="historical-v1"
     )
     ideal = expected.assign(
+        source_id="historical-v1",
+        market_source_id="synthetic-market-v1",
+        hedge_id="SPY",
+        initial_cash=100.0,
+        initial_ratio=0.0,
+        limit_low=-2.0,
+        limit_high=2.0,
+        stock_cost_bps=0.0,
+        hedge_cost_bps=0.0,
+        exit_hedge="first_tradable_close",
+        claim_rf="unspecified",
         capability="idealized_returns",
         status="available",
         gross_excess_return=[0.1, -0.1],
@@ -432,6 +454,17 @@ def test_return_only_results_publish_risk_and_the_proxy_and_reject_mixed_books()
     assert summary.hedge_effectiveness == pytest.approx(0.75)
     assert summary.hedge_turnover_proxy == 120 and "transaction_cost" not in summary
     share = ideal.assign(
+        source_id="historical-v1",
+        market_source_id="synthetic-market-v1",
+        hedge_id="SPY",
+        initial_cash=100.0,
+        initial_ratio=0.0,
+        limit_low=-2.0,
+        limit_high=2.0,
+        stock_cost_bps=0.0,
+        hedge_cost_bps=0.0,
+        exit_hedge="first_tradable_close",
+        claim_rf="unspecified",
         capability="share_and_cash",
         transaction_cost=0,
         financing=0,
@@ -510,6 +543,14 @@ def test_one_replay_cannot_silently_switch_method_strategy_band_or_hedge():
     clock = TradingCalendar([1, 2])
     grid = expected_sessions(clock, ["A"], first=1, last=2)
     rows = grid.assign(
+        initial_cash=100.0,
+        initial_ratio=0.0,
+        limit_low=-2.0,
+        limit_high=2.0,
+        stock_cost_bps=0.0,
+        hedge_cost_bps=0.0,
+        exit_hedge="first_tradable_close",
+        claim_rf="unspecified",
         capability="idealized_returns",
         source_id="obs",
         market_source_id="tape",
@@ -549,6 +590,17 @@ def test_recovered_settlement_can_identify_total_change_without_imputing_day_los
     clock = TradingCalendar([2, 5, 11])
     expected = expected_sessions(clock, ["A"], first=2, last=11)
     result = expected.assign(
+        source_id="synthetic-v1",
+        market_source_id="synthetic-market-v1",
+        hedge_id="SPY",
+        initial_cash=100.0,
+        initial_ratio=0.0,
+        limit_low=-2.0,
+        limit_high=2.0,
+        stock_cost_bps=0.0,
+        hedge_cost_bps=0.0,
+        exit_hedge="first_tradable_close",
+        claim_rf="unspecified",
         capability="share_and_cash",
         notional=100.0,
         status=["no_opening_exposure", "unknown_settlement", "unknown_settlement"],
@@ -675,6 +727,9 @@ def test_paired_accounts_require_same_declared_economic_protocol():
     clock = TradingCalendar([1, 2])
     grid = expected_sessions(clock, ["A"], first=1, last=2)
     a = grid.assign(
+        source_id="synthetic-v1",
+        market_source_id="synthetic-market-v1",
+        hedge_id="SPY",
         capability="share_and_cash",
         notional=100,
         initial_cash=100.0,
@@ -718,6 +773,23 @@ def test_paired_accounts_require_same_declared_economic_protocol():
             evaluate_replays(grid, {"a": a, "b": b.assign(**{column: other})}, **args)
     with pytest.raises(ValueError, match="exit_hedge"):
         evaluate_replays(grid, {"a": a, "b": b.drop(columns="exit_hedge")}, **args)
+    for field in (
+        "source_id",
+        "market_source_id",
+        "clock_id",
+        "hedge_id",
+        "initial_cash",
+        "initial_ratio",
+        "limit_low",
+        "limit_high",
+        "stock_cost_bps",
+        "hedge_cost_bps",
+        "exit_hedge",
+        "claim_rf",
+    ):
+        omitted = a.drop(columns=field)
+        with pytest.raises(ValueError, match=field):
+            evaluate_replays(grid, {"a": omitted, "b": omitted}, **args)
     missing = a.assign(claim_rf=None)
     with pytest.raises(ValueError, match="claim_rf"):
         evaluate_replays(grid, {"a": missing, "b": missing}, **args)

@@ -1,6 +1,7 @@
 """Point-in-time EW reference regression and observable candidate features."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from numbers import Integral, Real
 
 import numpy as np
@@ -10,6 +11,7 @@ from hedging.domain import ObservationHistory, PairSelection
 
 __all__ = [
     "ReferenceSettings",
+    "ReferenceSpecification",
     "FeatureSettings",
     "ReferenceResult",
     "FEATURE_COLUMNS",
@@ -83,6 +85,27 @@ class FeatureSettings:
 
 
 @dataclass(frozen=True)
+class ReferenceSpecification:
+    """Estimator identity and copied scalar parameters, independent of its algorithm."""
+
+    method_id: str
+    parameters: Mapping[str, str | int | float | bool | None]
+
+    def __post_init__(self):
+        if not isinstance(self.method_id, str) or not self.method_id.strip():
+            raise ValueError("Declare a versioned reference method")
+        parameters = dict(self.parameters)
+        if any(
+            not isinstance(k, str)
+            or not k.strip()
+            or (v is not None and not isinstance(v, (str, int, float, bool)))
+            for k, v in parameters.items()
+        ):
+            raise ValueError("Reference parameters require named scalar values")
+        object.__setattr__(self, "parameters", parameters)
+
+
+@dataclass(frozen=True)
 class ReferenceResult:
     """Sequential rows and authorized history. next_session is schedule only."""
 
@@ -90,7 +113,7 @@ class ReferenceResult:
     source_history: ObservationHistory
     start: object
     end: object
-    settings: ReferenceSettings
+    specification: ReferenceSpecification
     residual_selection: PairSelection
     update_selection: PairSelection
     next_session: object | None = None
@@ -223,7 +246,7 @@ def estimate_reference(
         history,
         start,
         end,
-        settings,
+        ReferenceSpecification("ew-intercept-shrinkage/v1", asdict(settings)),
         residual_selection,
         update_selection,
         next_session,

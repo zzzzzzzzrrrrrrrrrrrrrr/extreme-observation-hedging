@@ -60,6 +60,11 @@ class TrainingPopulation:
         """Independent observable inputs on their original source and clock."""
         return self._signals
 
+    @property
+    def reference_beta(self) -> pd.Series:
+        """Signal-date correction anchor, independently of selected predictors."""
+        return self.targets["beta_before"]
+
     def evaluation_targets(self, plan):
         """Deliver held-out truth on the verified grid before inspecting any predictions."""
         if (
@@ -221,10 +226,13 @@ def prepare_population(
                     "Supervision availability flags require known boolean values"
                 )
         observable_matrix(x, feature_columns, feature_columns=feature_columns)
-        if not y.split.eq(role).all() or not np.array_equal(
-            x.beta_before.to_numpy(dtype=float, na_value=np.nan),
-            y.beta_before.to_numpy(dtype=float, na_value=np.nan),
-            equal_nan=True,
+        if not y.split.eq(role).all() or (
+            "beta_before" in x
+            and not np.array_equal(
+                x.beta_before.to_numpy(dtype=float, na_value=np.nan),
+                y.beta_before.to_numpy(dtype=float, na_value=np.nan),
+                equal_nan=True,
+            )
         ):
             raise ValueError(
                 "Sample role or signal reference differs between delivered tables"
@@ -258,9 +266,9 @@ def prepare_population(
                 raise ValueError(
                     "Future beta availability exceeds the permitted target window"
                 )
-        if not np.array_equal(y.reference_available, x.beta_before.notna()):
+        if not np.array_equal(y.reference_available, y.beta_before.notna()):
             raise ValueError("Reference availability disagrees with the observed beta")
-        features = x.copy()
+        features = x.assign(beta_before=y.beta_before)
         features.attrs.update(
             generation_id=batch.generation_id,
             dgp_id=batch.dgp_id,

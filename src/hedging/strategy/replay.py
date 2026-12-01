@@ -49,17 +49,14 @@ def _instructions(calendar, sessions, frame, ids, expected_signals, method_id, p
         raise ValueError("Incomplete instruction schema")
     limit_columns = {"limit_low", "limit_high"}
     provided = limit_columns.intersection(frame.columns)
-    if provided:
-        if provided != limit_columns:
-            raise ValueError("Instruction limits require both bound columns")
-        for column, limit in zip(
-            ("limit_low", "limit_high"), policy.limits, strict=True
+    if provided != limit_columns:
+        raise ValueError("Instruction limits require both bound columns")
+    for column, limit in zip(("limit_low", "limit_high"), policy.limits, strict=True):
+        if (
+            pd.api.types.is_bool_dtype(frame[column])
+            or not frame[column].eq(limit).fillna(False).all()
         ):
-            if (
-                pd.api.types.is_bool_dtype(frame[column])
-                or not frame[column].eq(limit).fillna(False).all()
-            ):
-                raise ValueError("Instruction limits differ from the replay policy")
+            raise ValueError("Instruction limits differ from the replay policy")
     for col, expected_id in (
         ("series_id", series_id),
         ("hedge_id", hedge_id),
@@ -116,6 +113,7 @@ def _instructions(calendar, sessions, frame, ids, expected_signals, method_id, p
             strategy_id=strategy_id,
             source_id=source_id,
             clock_id=calendar.clock_id,
+            limits=(row.limit_low, row.limit_high),
         )
         policy.validate_target(instruction.target_ratio)
         if day in days:

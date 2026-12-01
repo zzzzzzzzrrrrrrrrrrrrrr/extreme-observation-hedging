@@ -37,6 +37,8 @@ def execute_close(
             "Execution must use the close and policy bound to this snapshot"
         )
     if instruction is not None:
+        if tuple(instruction.limits) != tuple(policy.limits):
+            raise ValueError("Instruction limits differ from the execution policy")
         if (
             instruction.series_id,
             instruction.hedge_id,
