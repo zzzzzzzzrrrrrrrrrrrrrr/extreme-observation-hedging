@@ -36,12 +36,15 @@ class ReferenceSettings:
 
     The half-life is measured in market sessions, including missing sessions.
     min_observations counts pairs admitted by the update rule since start.
-    The shrunk slope is (1 - shrinkage) * weighted_OLS + shrinkage.
+    The default mixes weighted OLS with one using a fixed fraction. With
+    ridge_penalty set, weights sum to one and the loss adds lambda*(beta-1)^2.
+    This optional mode keeps the penalty fixed in squared market-return units.
     """
 
     half_life: float
     min_observations: int
     shrinkage: float
+    ridge_penalty: float | None = None
 
     def __post_init__(self):
         if not _finite(self.half_life) or self.half_life <= 0:
@@ -50,6 +53,12 @@ class ReferenceSettings:
             raise ValueError("min_observations must be an integer of at least two")
         if not _finite(self.shrinkage) or not 0 <= self.shrinkage <= 1:
             raise ValueError("shrinkage must be between zero and one")
+        if self.ridge_penalty is not None and (
+            not _finite(self.ridge_penalty)
+            or self.ridge_penalty < 0
+            or self.shrinkage != 0
+        ):
+            raise ValueError("Use a nonnegative ridge_penalty with shrinkage=0")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,6 +129,11 @@ def _fit_one(rows, settings):
     )
     market_ew, stock_ew = market.ewm(**options), stock.ewm(**options)
     beta, variance_x, covariance = _slope(market_ew, stock, settings.shrinkage)
+    shrinkage = settings.shrinkage
+    if settings.ridge_penalty is not None:
+        penalty = settings.ridge_penalty
+        shrinkage = penalty / (variance_x.where(variance_x > 0) + penalty)
+        beta = (covariance + penalty) / (variance_x.where(variance_x > 0) + penalty)
     mean_x = market_ew.mean()
     alpha = stock_ew.mean() - beta * mean_x
     variance_y = stock_ew.var(bias=True)
@@ -139,7 +153,7 @@ def _fit_one(rows, settings):
     squared_weights = market.ewm(halflife=halflife / 2, ignore_na=False)
     distance = squared_weights.var(bias=True) + (squared_weights.mean() - mean_x).pow(2)
     weight_ratio = (square_sum.pow(0.5) / weight_sum).where(used).ffill()
-    beta_se = (1 - settings.shrinkage) * scale * weight_ratio * distance.pow(0.5)
+    beta_se = (1 - shrinkage) * scale * weight_ratio * distance.pow(0.5)
     beta_se = beta_se.div(variance_x.where(variance_x > 0))
 
     count = used.cumsum()

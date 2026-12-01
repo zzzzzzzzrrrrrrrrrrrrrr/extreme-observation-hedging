@@ -215,3 +215,23 @@ def test_restored_reference_rows_cannot_change_lags_or_compress_a_session():
     assert_frame_equal(build_features(ref, FEATURES), build_features(reverse, FEATURES))
     with pytest.raises(ValueError, match="each expected session"):
         build_features(replace(ref, rows=ref.rows.drop(index=1)), FEATURES)
+
+
+def test_fixed_ridge_penalty_matches_normalized_augmented_regression():
+    x = np.array([0.01, -0.04, 0.03, 0.005])
+    y = np.array([0.04, -0.03, 0.07, -0.01])
+    penalty = 0.0002
+    spec = replace(FIT, shrinkage=0, ridge_penalty=penalty)
+    row = fit(observations(x, y), settings=spec).rows.iloc[-1]
+    w = np.array([1, 2, 4]) / 7
+    design = np.column_stack((np.ones(3), x[:3]))
+    augmented = np.vstack((np.sqrt(w)[:, None] * design, [0, np.sqrt(penalty)]))
+    target = np.r_[np.sqrt(w) * y[:3], np.sqrt(penalty)]
+    a, b = np.linalg.lstsq(augmented, target, rcond=None)[0]
+    scale = np.sqrt(w @ (y[:3] - a - b * x[:3]) ** 2)
+    np.testing.assert_allclose(
+        [row.alpha_before, row.beta_before, row.scale_before, row.residual],
+        [a, b, scale, y[3] - a - b * x[3]],
+    )
+    with pytest.raises(ValueError, match="ridge_penalty"):
+        replace(FIT, ridge_penalty=penalty)
