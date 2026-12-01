@@ -1,12 +1,18 @@
 """Temperature calibration on independent families and named label-shift adjustment."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
 
-from hedging.mechanisms import MECHANISMS
-from .contracts import Experiment, Probabilities, _NamedPrior, probability_vector
+from hedging.domain import MECHANISMS
+from .contracts import (
+    Experiment,
+    Probabilities,
+    _feature_schema,
+    _NamedPrior,
+    probability_vector,
+)
 
 __all__ = ["TemperatureCalibration", "fit_temperature", "adjust_prior"]
 
@@ -32,8 +38,12 @@ class TemperatureCalibration:
     temperature: float
     bounds: tuple
     alignment: str
+    feature_columns: tuple[str, ...] = field(kw_only=True)
 
     def __post_init__(self):
+        object.__setattr__(
+            self, "feature_columns", _feature_schema(self.feature_columns)
+        )
         for name in ("training_prior", "base_prior", "calibration_effective_prior"):
             prior = dict(getattr(self, name))
             if (probability_vector(prior) <= 0).any():
@@ -51,6 +61,8 @@ class TemperatureCalibration:
 
     def apply(self, raw: Probabilities):
         raw = replace(raw)
+        if raw.signals.feature_columns != self.feature_columns:
+            raise ValueError("Calibration requires its fitted feature schema")
         if (
             raw.stage != "raw"
             or raw.model_id != self.model_id
@@ -225,6 +237,7 @@ def fit_temperature(
         temperature,
         (lo, hi),
         alignment,
+        feature_columns=population.feature_columns,
     )
 
 

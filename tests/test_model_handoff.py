@@ -4,7 +4,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 from hedging.reference import FEATURE_COLUMNS
 
 

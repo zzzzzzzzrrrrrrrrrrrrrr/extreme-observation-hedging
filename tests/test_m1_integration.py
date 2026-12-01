@@ -7,7 +7,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from hedging.real_data.cohort_io import SPY_PERMNO
-from hedging.observations import TradingCalendar, prepare_observations
+from hedging.domain import TradingCalendar, prepare_observations
 from hedging.real_data import load_study_observations, prepare_ciz_observations
 
 

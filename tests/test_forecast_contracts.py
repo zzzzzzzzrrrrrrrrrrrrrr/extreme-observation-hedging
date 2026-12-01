@@ -17,7 +17,7 @@ from hedging.models.contracts import (
     forecast_grid,
 )
 from hedging.models.probabilities import adjust_prior
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 
 
 @pytest.fixture
@@ -243,3 +243,26 @@ def test_combination_rejects_unadjusted_or_misattributed_components(handoff):
         replace(experts, rows=wrong_date)
     with pytest.raises(ValueError):
         replace(signals, rows=signals.rows.assign(future_beta_2=1.0))
+
+
+def test_declared_feature_extensions_cannot_admit_truth_or_identity_metadata(handoff):
+    _, calibrated, _ = handoff
+    signals = calibrated.signals
+    for forbidden in (
+        "true_beta",
+        "future_beta_2",
+        "mechanism",
+        "family_id",
+        "seed",
+        "source_id",
+    ):
+        rows = signals.rows.assign(**{forbidden: 1.0})
+        with pytest.raises(ValueError, match="observable feature"):
+            replace(
+                signals,
+                rows=rows,
+                feature_columns=(*signals.feature_columns, forbidden),
+            )
+    extra = signals.rows.assign(causal_observable=0.5)
+    with pytest.raises(ValueError, match="schema"):
+        replace(signals, rows=extra)

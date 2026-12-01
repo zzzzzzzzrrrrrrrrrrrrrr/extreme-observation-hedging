@@ -30,5 +30,6 @@
   the change; report separately any live provider requests and their limits.
 - Keep data and credentials outside GitHub, including branches and PRs. Use
   authorized access and preserve the input version used for reported results.
-- Execute changed analyses from a clean kernel and inspect rendered reports.
+- Execute changed notebooks from a clean kernel and inspect their outputs.
+  Quarto may render the same notebook when an exported report is needed.
   Documentation-only changes do not require a data download or model rerun.

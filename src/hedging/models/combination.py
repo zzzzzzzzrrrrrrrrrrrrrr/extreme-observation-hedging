@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from hedging.mechanisms import MECHANISMS
+from hedging.domain import MECHANISMS
 from .contracts import ExpertLevels, Forecasts, Probabilities
 
 __all__ = ["combine_forecasts"]

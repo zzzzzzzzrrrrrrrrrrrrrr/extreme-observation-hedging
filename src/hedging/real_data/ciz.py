@@ -88,8 +88,8 @@ def ciz_return_status(rows: pd.DataFrame, previous: pd.Series) -> pd.Series:
     return status
 
 
-def ciz_can_trade(rows: pd.DataFrame, *, legacy_cache=False) -> pd.Series:
-    """Return three-valued evidence for the pilot's close trading screen."""
+def ciz_can_trade(rows: pd.DataFrame) -> pd.Series:
+    """Return three-valued CIZ evidence for close trading eligibility."""
     volume = ciz_numeric(rows["dlyvol"], "dlyvol").astype("Float64")
     volume = volume.where(np.isfinite(volume) & volume.ge(0))
     can_trade = (
@@ -97,8 +97,7 @@ def ciz_can_trade(rows: pd.DataFrame, *, legacy_cache=False) -> pd.Series:
         & rows["tradingstatusflg"].astype("string").eq("A")
         & volume.gt(0)
     )
-    if not legacy_cache:
-        can_trade &= rows["dlyprcflg"].astype("string").eq("TR") & rows[
-            "conditionaltype"
-        ].astype("string").eq("RW")
+    can_trade &= rows["dlyprcflg"].astype("string").eq("TR") & rows[
+        "conditionaltype"
+    ].astype("string").eq("RW")
     return can_trade.astype("boolean")

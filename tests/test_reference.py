@@ -7,7 +7,7 @@ import pandas as pd
 from pandas.testing import assert_frame_equal
 import pytest
 
-from hedging.observations import PairSelection, TradingCalendar, prepare_observations
+from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.reference import (
     FEATURE_COLUMNS,
     FeatureSettings,

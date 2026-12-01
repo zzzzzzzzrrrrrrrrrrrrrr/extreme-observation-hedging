@@ -5,6 +5,7 @@ import runpy
 
 import numpy as np
 import pandas as pd
+import pytest
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -66,3 +67,20 @@ def test_equal_numbers_of_flags_and_absences_can_name_different_stocks():
     assert facts["distinct_flagged_permnos"] == facts["absent_at_final_close"] == 1
     assert facts["absent_and_flagged"] == 0
     assert facts["absent_without_flag"] == facts["present_and_flagged"] == 1
+
+
+def test_rf_unit_reconciliation_requires_dated_nonzero_evidence_with_source_precision():
+    compare = runpy.run_path(str(SCRIPTS / "audit_observation_quality.py"))[
+        "compare_rf_units"
+    ]
+    sample = pd.DataFrame({"date": ["2007-01-03", "2007-01-04"], "rf": [0.0, 0.02]})
+    observed = sample.assign(rf=[0.0, 0.0002])
+    opts = dict(unit="percent", version="independent-example", decimal_atol=1e-9)
+    assert compare(observed, sample, **opts)["supported_archived_unit"] == "decimal"
+    assert compare(sample, sample, **opts)["supported_archived_unit"] == "percent"
+    assert (
+        compare(observed.assign(rf=0.0), sample.assign(rf=0.0), **opts)["status"]
+        == "ambiguous"
+    )
+    with pytest.raises(ValueError, match="development"):
+        compare(observed, sample.assign(date=["2007-01-03", "2020-01-02"]), **opts)

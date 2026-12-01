@@ -1,20 +1,21 @@
 """Observable inference inputs and keyed, versioned M3 forecast records."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 from numbers import Real
 
 import numpy as np
 import pandas as pd
 
-from hedging.mechanisms import MECHANISMS
-from hedging.observations import TradingCalendar
+from hedging.domain import MECHANISMS
+from hedging.domain import TradingCalendar
 from hedging.reference import FEATURE_COLUMNS
 
 __all__ = [
     "Experiment",
     "Signals",
+    "ReferenceInputs",
     "Probabilities",
     "ExpertLevels",
     "Forecasts",
@@ -72,16 +73,71 @@ class _NamedPrior(Mapping):
         return len(MECHANISMS)
 
 
-def observable_matrix(frame, predictors):
-    """Project named common observations. Keys, index, truth and lineage never enter X."""
-    names = tuple(predictors)
+def _feature_schema(feature_columns):
+    """Validate declared observables without importing simulation or supervision."""
+    if isinstance(feature_columns, (str, set, frozenset, Mapping)):
+        raise ValueError("Declare an ordered observable feature schema")
+    names = tuple(feature_columns)
+    reserved = {
+        "series_id",
+        "session",
+        "signal_session",
+        "true_beta",
+        "mechanism",
+        "family_id",
+        "seed",
+        "base_beta",
+        "base_residual_scale",
+        "market_sd",
+        "calibration_id",
+        "calibration_source_id",
+        "source_series_id",
+        "source_session",
+        "generation_id",
+        "dgp_id",
+        "dgp_version",
+        "innovation_group_id",
+        "experiment_id",
+        "plan_id",
+        "clock_id",
+        "source_id",
+        "artifact_id",
+        "feature_spec_id",
+        "first_session",
+        "first_signal_session",
+        "last_session",
+        "class_available",
+        "reference_available",
+        "split",
+        "shock_start",
+        "additive_shock",
+        "residual_multiplier",
+        "beta_jump",
+        "is_warmup",
+    }
     if (
         not names
+        or not all(isinstance(name, str) and name.strip() for name in names)
         or len(names) != len(set(names))
-        or not set(names) <= set(FEATURE_COLUMNS)
+        or reserved.intersection(names)
+        or any(
+            name.startswith(("future_beta_", "target_", "beta_available_"))
+            for name in names
+        )
     ):
         raise ValueError(
-            "Choose distinct predictors from the public observable feature schema"
+            "Declare distinct observable feature names, excluding truth and metadata"
+        )
+    return names
+
+
+def observable_matrix(frame, predictors, *, feature_columns=FEATURE_COLUMNS):
+    """Project declared observables. Keys, index, truth and lineage never enter X."""
+    schema = _feature_schema(feature_columns)
+    names = tuple(predictors)
+    if not names or len(names) != len(set(names)) or not set(names) <= set(schema):
+        raise ValueError(
+            "Choose distinct predictors from the declared observable feature schema"
         )
     if not frame.columns.is_unique or not set(names) <= set(frame):
         raise ValueError("Missing or repeated observable feature columns")
@@ -123,22 +179,25 @@ class Signals:
     source_id: str
     feature_spec_id: str
     transfer_id: str | None = field(default=None, kw_only=True)
+    feature_columns: tuple[str, ...] = field(default=FEATURE_COLUMNS, kw_only=True)
 
     def __post_init__(self):
         _name(self.source_id)
         _name(self.feature_spec_id)
         if self.transfer_id is not None:
             _name(self.transfer_id)
+        schema = _feature_schema(self.feature_columns)
+        object.__setattr__(self, "feature_columns", schema)
         frame = self.rows
         if (
             frame.empty
             or not frame.columns.is_unique
-            or set(frame) != {"series_id", "session", *FEATURE_COLUMNS}
+            or set(frame) != {"series_id", "session", *schema}
         ):
             raise ValueError(
                 "Signals require only keys and the full observable feature schema"
             )
-        observable_matrix(frame, FEATURE_COLUMNS)
+        observable_matrix(frame, schema, feature_columns=schema)
         fields = {"generation_id", "dgp_id", "dgp_version"}
         present = fields.intersection(frame.attrs)
         if present and (
@@ -173,13 +232,15 @@ class Signals:
         object.__setattr__(self, "_content_id", self._digest())
 
     def _digest(self):
-        canonical = self.rows[["series_id", "session", *FEATURE_COLUMNS]].sort_values(
-            ["series_id", "session"]
-        )
+        canonical = self.rows[
+            ["series_id", "session", *self.feature_columns]
+        ].sort_values(["series_id", "session"])
         hashes = pd.util.hash_pandas_object(canonical, index=False).to_numpy(
             dtype="<u8"
         )
-        return hashlib.sha256(hashes.tobytes()).hexdigest()
+        digest = hashlib.sha256(repr(self.feature_columns).encode())
+        digest.update(hashes.tobytes())
+        return digest.hexdigest()
 
     @property
     def content_id(self):
@@ -187,7 +248,7 @@ class Signals:
 
     def verify(self):
         if (
-            set(self.rows) != {"series_id", "session", *FEATURE_COLUMNS}
+            set(self.rows) != {"series_id", "session", *self.feature_columns}
             or not self.rows.columns.is_unique
             or self.rows.attrs != self._source_metadata
             or self._digest() != self._content_id
@@ -202,14 +263,19 @@ class Signals:
             self.source_id,
             self.calendar.clock_id,
             self.feature_spec_id,
+            self.feature_columns,
             self.rows.attrs.get("dgp_id"),
             self.rows.attrs.get("dgp_version"),
             self.transfer_id,
         )
 
 
-def check_prediction_spec(experiment, signals):
+def check_prediction_spec(experiment, signals, *, feature_columns=None):
     signals.verify()
+    if feature_columns is not None and signals.feature_columns != tuple(
+        feature_columns
+    ):
+        raise ValueError("Prediction feature schema differs from fitted schema")
     if signals.feature_spec_id != experiment.feature_spec_id:
         raise ValueError(
             "Prediction feature specification differs from fitted experiment"
@@ -393,17 +459,92 @@ class ExpertLevels:
 
 
 @dataclass(frozen=True)
+class ReferenceInputs:
+    """Causal pre/post reference estimates on a versioned observation clock."""
+
+    rows: pd.DataFrame
+    calendar: TradingCalendar
+    source_id: str
+    reference_spec_id: str
+    market_id: int | str | None = field(kw_only=True)
+
+    def __post_init__(self):
+        _name(self.source_id)
+        _name(self.reference_spec_id)
+        columns = ["series_id", "session", "beta_before", "beta_after"]
+        if (
+            self.rows.empty
+            or not self.rows.columns.is_unique
+            or set(self.rows) != set(columns)
+        ):
+            raise ValueError("Supply reference keys and pre/post estimates only")
+        rows = self.rows[columns].reset_index(drop=True).copy()
+        rows.attrs.clear()
+        rows["session"] = rows.session.map(self.calendar.label)
+        if (
+            rows.series_id.isna().any()
+            or rows.duplicated(columns[:2]).any()
+            or not rows.session.isin(self.calendar.sessions).all()
+        ):
+            raise ValueError(
+                "Reference estimates require unique keys on the forecast clock"
+            )
+        _numbers(rows, columns[2:])
+        object.__setattr__(self, "rows", rows)
+        object.__setattr__(self, "_content_id", self._digest())
+
+    def _digest(self):
+        digest = hashlib.sha256(repr(tuple(self.rows.columns)).encode())
+        digest.update(
+            pd.util.hash_pandas_object(self.rows, index=True).to_numpy("<u8").tobytes()
+        )
+        return digest.digest()
+
+    def verify(self):
+        if self.rows.attrs or self._digest() != self._content_id:
+            raise ValueError("Reference estimates changed after binding their source")
+
+
+@dataclass(frozen=True)
 class Forecasts:
-    signals: Signals
-    experiment: Experiment
+    signals: Signals | ReferenceInputs
+    experiment: Experiment | None
     method_id: str
     rows: pd.DataFrame
     provenance: Mapping
 
+    def evaluation_rows(self):
+        """Preserve the observable source stamps when concatenating forecast deliveries."""
+        rows = replace(self).rows
+        if isinstance(self.signals, Signals):
+            rows["plan_id"] = self.experiment.plan_id
+            rows["feature_spec_id"] = self.signals.feature_spec_id
+            for field in ("dgp_id", "dgp_version"):
+                if field in self.signals.rows.attrs:
+                    rows[field] = self.signals.rows.attrs[field]
+        else:
+            rows["reference_spec_id"] = self.signals.reference_spec_id
+        return rows
+
     def __post_init__(self):
-        check_prediction_spec(self.experiment, self.signals)
         _name(self.method_id)
-        _name(self.provenance.get("training_population_id"))
+        if isinstance(self.signals, ReferenceInputs):
+            self.signals.verify()
+            if (
+                self.experiment is not None
+                or "training_population_id" in self.provenance
+                or self.provenance.get("reference_spec_id")
+                != self.signals.reference_spec_id
+            ):
+                raise ValueError(
+                    "A historical reference requires its reference specification and observation source"
+                )
+            _name(self.provenance.get("forecast_rule"))
+        else:
+            if not isinstance(self.experiment, Experiment):
+                raise ValueError("A fitted forecast requires its training experiment")
+            check_prediction_spec(self.experiment, self.signals)
+            _name(self.provenance.get("training_population_id"))
         identity = dict(
             source_id=self.signals.source_id,
             clock_id=self.signals.calendar.clock_id,

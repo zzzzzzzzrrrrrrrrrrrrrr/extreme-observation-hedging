@@ -12,10 +12,12 @@ import pytest
 from hedging.models import Experiment, Signals
 from hedging.models.combination import combine_forecasts
 from hedging.models.contracts import Probabilities
-from hedging.models.estimators import fit_classifier, fit_direct, fit_experts
+from hedging.models.classifier import fit_classifier
+from hedging.models.direct import fit_direct
+from hedging.models.experts import fit_experts
 from hedging.models.probabilities import adjust_prior, fit_temperature
 from hedging.models.training import prepare_population
-from hedging.mechanisms import MECHANISMS
+from hedging.domain import MECHANISMS
 from hedging.reference import FEATURE_COLUMNS
 from hedging.samples import build_samples
 
@@ -256,6 +258,11 @@ def test_temperature_population_prior_reweighting_and_optimum_against_hand_score
         fit_temperature(population, [raw, raw], alignment="class_reweight", **args)
     with pytest.raises(ValueError):
         fit.apply(replace(raw, model_id="other", rows=raw.rows.copy()))
+    changed_schema = replace(
+        raw.signals, feature_columns=raw.signals.feature_columns[::-1]
+    )
+    with pytest.raises(ValueError, match="schema"):
+        fit.apply(replace(raw, signals=changed_schema))
 
 
 def test_signal_delivery_hides_metadata_and_calibration_uses_exact_scored_inputs(
@@ -359,9 +366,9 @@ def test_calibration_only_publishes_named_mass_on_its_declared_support(example):
 
 
 def test_decision_uses_correct_clock_and_constrains_only_at_economic_boundary():
-    from hedging.decision import hedge_instructions, revision_targets
+    from hedging.strategy import hedge_instructions, revision_targets
     from hedging.models.contracts import Forecasts, forecast_grid
-    from hedging.observations import TradingCalendar
+    from hedging.domain import TradingCalendar
 
     # At 101 the pre- and post-signal forecasts are 4 and 3 for target 107.
     # Constraining each forecast before differencing would incorrectly give 1.

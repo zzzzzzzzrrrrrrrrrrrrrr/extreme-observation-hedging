@@ -1,16 +1,19 @@
 """Analytic optima and eligibility counterexamples for the M3 baselines."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from hedging.mechanisms import MECHANISMS
+from hedging.domain import MECHANISMS
 from hedging.models.contracts import Experiment, Signals
-from hedging.models.estimators import fit_classifier, fit_direct, fit_experts
+from hedging.models.classifier import fit_classifier
+from hedging.models.direct import fit_direct
+from hedging.models.experts import fit_experts
 from hedging.models.training import prepare_population
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 from hedging.reference import FEATURE_COLUMNS
 from hedging.samples import SamplePlan, build_samples
 
@@ -29,7 +32,9 @@ def _features(keys):
     return frame
 
 
-def _training(*, missing_three=(30,), missing_anchor=(), weights=1.0):
+def _training(
+    *, missing_three=(30,), missing_anchor=(), weights=1.0, extra_feature=None
+):
     """One signal per path, with independent t+2 and t+3 labels on an irregular clock."""
     clock = TradingCalendar([10, 20, 31, 55])
     keys = pd.MultiIndex.from_product(
@@ -64,6 +69,12 @@ def _training(*, missing_three=(30,), missing_anchor=(), weights=1.0):
     features["market_excess"] = features.series_id.map(
         dict(zip(IDS, [-1.0] * 4 + [1.0] * 4, strict=True))
     )
+    feature_columns = FEATURE_COLUMNS
+    specification = SPEC
+    if extra_feature is not None:
+        features[extra_feature] = features.market_excess
+        feature_columns = (*FEATURE_COLUMNS, extra_feature)
+        specification += "/extended"
     truth = keys.merge(paths[["series_id", "family_id", "mechanism"]], on="series_id")
     intercept = truth.mechanism.map({"N": 0.0, "O": 2.0, "V": 4.0, "B": 6.0})
     truth["true_beta"] = np.where(
@@ -76,19 +87,19 @@ def _training(*, missing_three=(30,), missing_anchor=(), weights=1.0):
         frame.attrs.update(
             generation_id="hand-generation", dgp_id="hand", dgp_version="v1"
         )
-    features.attrs["feature_spec_id"] = SPEC
+    features.attrs["feature_spec_id"] = specification
     samples = build_samples(
         features,
         truth,
         clock,
-        feature_columns=FEATURE_COLUMNS,
+        feature_columns=feature_columns,
         plan=plan,
         first_signal=10,
         last_signal=10,
         last_target=55,
     )
     experiment = Experiment(
-        "weighted-hand-fit", plan.plan_id, "hand", "v1", SPEC, "hand-weights"
+        "weighted-hand-fit", plan.plan_id, "hand", "v1", specification, "hand-weights"
     )
     if isinstance(weights, list):
         weights = pd.Series(
@@ -104,18 +115,31 @@ def _training(*, missing_three=(30,), missing_anchor=(), weights=1.0):
         windows=(10, 10, 55),
         role="training",
         weights=weights,
+        feature_columns=feature_columns,
     )
 
 
-def _signals(*, excess=(-1.0, 1.0), anchor=(7.0, 7.0), sessions=(10, 10)):
+def _signals(
+    *, excess=(-1.0, 1.0), anchor=(7.0, 7.0), sessions=(10, 10), extra_feature=None
+):
     rows = _features(
         pd.DataFrame({"series_id": range(101, 101 + len(excess)), "session": sessions})
     )
     rows["market_excess"] = excess
     rows["market_residual_product"] = list(excess)
     rows["beta_before"] = anchor
+    feature_columns = FEATURE_COLUMNS
+    specification = SPEC
+    if extra_feature is not None:
+        rows[extra_feature] = rows.market_excess
+        feature_columns = (*FEATURE_COLUMNS, extra_feature)
+        specification += "/extended"
     return Signals(
-        rows, TradingCalendar([10, 20, 31, 55]), "independent-observations", SPEC
+        rows,
+        TradingCalendar([10, 20, 31, 55]),
+        "independent-observations",
+        specification,
+        feature_columns=feature_columns,
     )
 
 
@@ -305,3 +329,42 @@ def test_later_fits_reject_in_place_change_to_frozen_training_weights():
     # population with exactly the same ID as the classifier's mass-8 fit.
     with pytest.raises(ValueError):
         fit_experts(data, predictors=["market_excess"], regularization=1, model_id="B")
+
+
+def test_explicit_feature_extension_reaches_all_fitters_without_shared_algorithm_changes():
+    # This new observable is an alternate name for the known hand-case x.
+    # The same independent logit/ridge solutions must hold through a new schema.
+    name = "observable_extension"
+    data = _training(extra_feature=name)
+    signals = _signals(extra_feature=name)
+    classifier = fit_classifier(
+        data, predictors=[name], regularization=1 / (4 * np.log(3)), model_id="new-A"
+    )
+    experts = fit_experts(data, predictors=[name], regularization=1, model_id="new-B")
+    direct = _direct(data, predictors=[name], target=dict.fromkeys(MECHANISMS, 0.25))
+    np.testing.assert_allclose(
+        classifier.predict(signals).rows[list(MECHANISMS)],
+        [[0.375, 0.375, 0.125, 0.125], [0.125, 0.125, 0.375, 0.375]],
+        atol=1e-7,
+    )
+    expert_rows = experts.predict(signals).rows
+    np.testing.assert_allclose(
+        expert_rows.loc[expert_rows.horizon.eq(2), list(MECHANISMS)],
+        [[4, 6, 8, 10], [4, 6, 8, 10]],
+    )
+    rows = direct.predict(signals).rows
+    # Equal class masses give E[x]=0, E[y]=3, Cov(x,y)=2; ridge slope=1.
+    np.testing.assert_allclose(rows.loc[rows.horizon.eq(2), "beta_level"], [2, 4])
+    same_version_wrong_schema = replace(
+        signals, rows=signals.rows.drop(columns=name), feature_columns=FEATURE_COLUMNS
+    )
+    for model in (classifier, experts, direct):
+        with pytest.raises(ValueError, match="schema"):
+            model.predict(same_version_wrong_schema)
+    changed_order = replace(signals, feature_columns=signals.feature_columns[::-1])
+    assert changed_order.identity != signals.identity
+    with pytest.raises(ValueError, match="schema"):
+        classifier.predict(changed_order)
+    data.features.loc[0, name] = 99
+    with pytest.raises(ValueError, match="changed"):
+        data.verify()

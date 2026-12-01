@@ -2,10 +2,10 @@
 
 Working research specification, November 28, 2026. This document synchronizes
 the current research pipeline; it does not report a completed experiment.
-The cohort and coverage facts below come from the existing data audit. The
-simulation-trained models and final execution ledger remain to be implemented
-and validated. Numerical windows, priors, costs, position limits and other
-candidate settings must not be mistaken for established empirical facts.
+The cohort and coverage facts below come from the existing data audit. Current
+software capabilities and engineering verification are documented in the
+[project overview](../README.md). Numerical windows, priors, costs, position
+limits and other candidate settings must not be mistaken for established empirical facts.
 
 ## Research question and scope
 
@@ -53,7 +53,7 @@ The audited follow-up has 5,031 sessions in 2006–2025, with 185 original membe
 observed on the last session. These are coverage findings, not strategy results.
 Use PERMNO through ticker changes and do not replace exits. Primary conclusions
 concern this formation-date cohort on evaluable dates, not all stocks listed in
-2025. See the [coverage audit](../notebooks/cohort-coverage.qmd).
+2025. See the [coverage audit](../notebooks/cohort-coverage.ipynb).
 
 The membership file is `data/cohort_2005_ciz/cohort.parquet`; the companion
 `selected_stocks_2005.csv` records identifiers, capitalization groups and SIC.
@@ -572,11 +572,6 @@ implementation. Algorithms, exact windows, scenario ranges, priors, position
 limits, cost assumptions and the final selection objective still require explicit
 configuration and validation; do not inherit old code defaults silently.
 
-The early `baseline.py` and `pilot.py` implement a return-based hold-versus-full-EW-
-update diagnostic and strategy comparison. The old planning draft's no/half/full
-choice is not the main policy specified here; half adjustment is not implemented
-in those files. Their turnover proxy is not the required final actual-position ledger.
-Reusable data and reference routines must be checked against these definitions.
 The [software architecture](architecture.md) records module boundaries, public
 contracts and verification. The [model handoff](model-handoff.md) supplies
 synthetic examples for independent implementation.

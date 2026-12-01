@@ -1,387 +1,221 @@
-# Stock–SPY Hedge Research Architecture
+# Research Software Architecture
 
-This document records the agreed software boundaries for the first-stage
-study. The [research design](research-design.md) defines the mathematics,
-sample, trading rules and evaluation protocols. The [README](../README.md)
-tracks implementation status. The physical layout below covers the delivered
-observation, reference, simulation, supervision, model and decision code.
+This is the code map and boundary contract for collaborative hedge research.
+Shared infrastructure owns data meaning and accounting; researchers choose
+algorithms, causal features and experiment parameters. Low coupling, cohesive
+ownership and information hiding let those choices evolve independently.
+The [research design](research-design.md) is authoritative for mathematics,
+samples and statistical protocols. Commands belong in the [README](../README.md).
 
-## Architecture Goals
+## Architecture Skeleton
 
-Each calculation has one owner and exposes a result another researcher can
-interpret without knowing the algorithm that produced it. A model developer
-can replace a classifier, for example, while the conditional beta models and
-forecast consumer keep their interfaces. The replacement still needs new
-calibration and validation. Shared identities, clocks and hand-calculated
-examples let teammates develop those components on separate branches.
+```text
+src/
+  finance_data_access/     provider configuration, connections and requests
+  hedging/
+    domain/                observations, market clock and mechanism identities
+    real_data/             CIZ adaptation, fixed cohort and study preparation
+    reference.py           sequential reference estimates and causal features
+    simulation/
+      contracts.py         SimulationOutput delivery boundary
+      calibration.py       development-only baseline DGP calibration
+      gaussian.py          baseline generator and its parameters
+    samples.py             path lives, frozen family splits and supervision
+    models/
+      contracts.py         observable inputs and prediction records
+      training.py          verified training populations and weights
+      classifier.py        candidate Model A
+      experts.py           candidate Model B
+      direct.py            candidate direct benchmark
+      _fitting.py          private helpers shared by the baseline fitters
+      probabilities.py     calibration and prior adjustment
+      combination.py       probability-weighted beta levels
+      reference.py         historical reference forecast adapter
+    strategy/
+      accounting.py        economic facts, policy and state snapshots
+      decision.py          targets and dated instructions
+      execution.py         orders and modeled fills
+      ledger.py            sole owner of mutable shares and cash
+      replay.py            chronological execution/accounting coordination
+    evaluation/            coverage, losses, paired comparison and inference
+    paths.py               explicit project input/output locations
+notebooks/                 Jupyter experiment orchestration and interpretation
+scripts/                   operational checks and data audit entry points
+tests/                     contracts, independent examples and integration
+```
+
+Package roots selectively export common entry points. Symbols declared in a
+public module's `__all__` may also be imported through that module's path; an
+algorithm need not be re-exported at the package root. Underscored helpers,
+private attributes and fitted estimator internals are not cross-owner APIs.
+A model or DGP may occupy one file or a package with internal helpers. File
+count does not define a subsystem boundary.
+
+## Module Ownership
+
+| Owner and public entry | Owns | Does not own |
+| --- | --- | --- |
+| `finance_data_access.DataAccess` and adapters | Explicit provider requests and client lifecycle | Cohort selection or research cleaning |
+| `hedging.domain`: `TradingCalendar`, `ObservationHistory`, `PairSelection`, `prepare_observations`, `MECHANISMS` | Observation facts, information availability, clock and N/O/V/B names | Estimator readiness or trading decisions |
+| `hedging.real_data`: `prepare_ciz_observations`, `load_study_observations`; public cohort modules | Provider flag interpretation, identity checks, session preparation and fixed-cohort verification | Reference estimation or simulation |
+| `hedging.reference` | Before estimate, current prediction residual, after estimate and causal features | Truth, model fitting or execution |
+| `hedging.simulation.SimulationOutput`; concrete DGP modules | Separated observations/truth, source and requested path lives; each DGP owns its law/calibration | Feature definitions or model selection |
+| `hedging.samples` | Frozen family roles, expected sample schedule, target alignment and delivery completeness | Fitting, model transforms or real inference |
+| `hedging.models`: `Experiment`, `Signals`, `ReferenceInputs`, `Probabilities`, `ExpertLevels`, `Forecasts`; public fit/calibration functions | Prediction contracts and algorithm-specific parameters/transforms; independent A, B and direct fits | Portfolio constraints or account state |
+| `hedging.strategy`: `revision_targets`, `hedge_instructions`, `replay_shares`, `replay_returns`; public accounting/execution/ledger modules | Targets, execution and accounting, each with a distinct owner | Re-estimating forecasts or selecting experiment settings |
+| `hedging.evaluation` | Independent expected keys, coverage, losses, paired summaries and uncertainty | Selecting samples from performance or running models |
+| Notebook | Explicit configuration, calls, artifact retention, comparisons and plots | Duplicated shared accounting or statistical algorithms |
+
+Reusable computations belong in `src` when they need independent tests or
+repeated use. There is no obligatory experiments package. Notebooks may start
+from verified intermediate artifacts rather than regenerate their inputs.
 
 ## Logical Data Flow
 
-The arrows show the movement of observations and research artifacts. The
-reference and feature computations used on real and simulated histories are
-the same. Sample roles determine which histories each stage may read.
+Arrows below carry records, not Python imports.
 
 ```mermaid
-flowchart TD
-    D["Real data preparation and fixed cohort"] --> R["Development observations and reference estimates"]
-    R --> C["Gaussian baseline calibration"]
-    C --> S["Gaussian family delivered through the shared simulation contract"]
-    S --> Z["Observable returns to reference estimates and features"]
-    S --> T["Separate truth, path manifest and innovation groups"]
-    Z --> J["Align by path, signal session and target session"]
+flowchart LR
+    R[Real observations] --> E[Reference and causal features]
+    E --> C[Development-only DGP calibration]
+    C --> S[SimulationOutput]
+    S --> O[Observable histories]
+    O --> E
+    S --> T[Separate truth and path manifest]
+    E --> J[Aligned samples and frozen family roles]
     T --> J
-    J --> M["Fit classifier, probability calibration, beta models and direct benchmark"]
-    D --> H["Real observable history to reference estimates and features"]
-    H --> F["Inference and unclipped forecasts, including benchmarks"]
-    Z --> F
-    M --> F
-    F --> A["Experiment A: common-start revision"]
-    H -->|Common event and prior reference beta| A
-    F --> B["Experiment B: sequential replay"]
-    D --> K["Realized returns and execution or valuation facts"]
-    K --> A
-    K --> B
-    F --> V["Known-truth simulation evaluation"]
-    T --> V
-    S -->|Realized simulated returns| V
-    A --> E["Coverage, paired comparisons and inference"]
-    B --> E
-    V --> E
-    Q["Expected keys from cohort, calendar, accepted events or held-out paths"] --> E
-    E --> P["Reporting"]
+    J --> M[Independent fits and probability calibration]
+    E --> P[Observable inference]
+    M --> P
+    P --> F[Unclipped Forecasts]
+    F --> D[Revision targets or dated instructions]
+    D --> X[Scoring or chronological replay]
+    K[Realized returns / execution facts] --> X
+    X --> V[Coverage, paired evaluation and inference]
+    Q[Independent expected keys] --> V
 ```
 
-Development uses real observations to calibrate plausible simulator parameters.
-Independent simulated histories supply supervision. The fitted functions
-then operate on observable histories alone. The state method and direct or
-regression benchmarks meet at the same forecast boundary. Experiments pair
-forecasts and realized outcomes from the same series and data source. Using a
-beta mean as a first-stage hedge target depends on the
-[conditional-moment assumptions](research-design.md#from-predictions-to-a-hedge-target).
+Real inference needs observable inputs and fitted artifacts, never truth or
+sample construction. Historical reference forecasts carry their reference
+specification without inventing a training population.
 
-## Module Responsibilities
+## Public API and Contracts
 
-| Responsibility | Boundary and ownership |
+Records use explicit DataFrames and small data classes. Keys, provenance and
+availability are part of the contract, not candidate predictors. Detailed
+fields and calls live in the [observation guide](observations.md),
+[reference/simulation guide](reference-simulation.md),
+[model handoff](model-handoff.md) and [replay guide](execution-replay.md).
+
+| Boundary | Required meaning |
 | --- | --- |
-| Data access and research preparation | `finance_data_access` owns provider configuration, connections and requests. Research preparation owns cohort membership, session alignment, return definitions and the interpretation of provider flags. It supplies observable histories for estimation and separate market facts for execution and valuation. See [data access](data-access.md#structure-and-scope). |
-| Reference estimation and feature engineering | The reference estimator owns its sequential state and computes each prediction residual once. Feature engineering consumes observable history and reference outputs to produce causal features and the common event indicator. |
-| Simulation output and concrete generators | The shared delivery binds observable history, separate truth and the requested path lives to a source. The Gaussian implementation owns its scenario, innovations and historical calibration. That calibration counts each SPY session once and pairs each month-end beta with its residual scale. Each alternative DGP owns its own algorithm and inputs. |
-| Sample construction and model fitting | Sample construction assigns whole path families to splits under the run protocol, aligns observations with truth, and determines target availability. The classifier and conditional beta models each own their fitted parameters and model-specific transformations. Probability calibration uses its designated simulation group. The direct beta benchmark uses the common sample protocol. |
-| Prediction and hedge decision | Prediction Combination combines probabilities and conditional means for one target date. Benchmarks can provide forecasts directly. Experiment A builds a revision from a common starting hedge. Experiment B's Hedge Decision forms a target instruction. Both apply the common position limits at the point specified by their experiment. |
-| Execution and ledger | Execution consumes a read-only pre-trade snapshot, the valid instruction and market facts, and returns orders and modeled fills. The ledger alone owns shares and cash. It books economic events, costs and fills, and provides exposures and valuation status. Each stock, method and band has independent account state. |
-| Experiments, evaluation and reporting | A owns per-event, per-horizon losses. B owns replay and per-stock, per-return-interval results. Evaluation checks coverage and pairs observations before computing metrics and uncertainty. Reporting presents evaluation products. |
+| Observation | Unique series/session on a declared market clock, actual market identity, decimal simple/excess returns, RF and information availability. Missing rows, unavailable returns, terminal facts and selection rules are distinct. Caller supplies data and explicit access bounds. |
+| Reference | Before estimate uses earlier available observations; the current residual is computed once; after estimate reports whether the pair updated it. Readiness is separate from selection. |
+| Features / `Signals` | Explicit ordered feature columns bound to a feature specification, keyed by series and signal session. The supplied default set is a candidate, not a permanent vocabulary. Numeric/boolean values permit explicit missingness; truth, family/split identity and provenance cannot be predictors. |
+| Simulation / samples | Observations and truth are separate. Source, DGP/version, clock and feature specification agree. Requested path lives and sample windows are independent of delivered rows. Frozen family roles prevent batch contamination; availability is target-specific. |
+| Prediction | N/O/V/B matched by name. Raw, calibrated and target-adjusted probabilities carry effective source priors. Experts publish beta levels, adding the reference back when fitted to corrections. Forecasts identify signal, target, horizon, method, source and availability; no position clipping. |
+| Instruction / execution | Formation and valid execution closes, target, limits and band. Orders, fills and holdings are distinct. Ratio/band use SPY dollars per stock notional; SPY shares are short-positive. Monetary amounts, prices, quantities, decimal returns and basis-point costs retain distinct units. |
+| Evaluation | Independently scheduled keys accompany outcomes and protocol/source identity. Expected unavailability, abnormal missingness and omitted calculations differ. Retain per-observation results for independent summary changes. |
 
-## Software Dependencies
+Changing values, schema, versions or weights after binding an artifact is
+checked at delivery. New features require a new specification and downstream
+refits, not changes to execution/evaluation. A model owns its fitted transforms.
+Software compatibility does not establish statistical validity.
 
-The run entry point calls preparation, fitting, prediction, experiments and
-evaluation with explicit inputs or artifact references. For example, data flow
-from the provider adapter into research preparation, while the Python import
-points from research acquisition to `finance_data_access`. Provider adapters remain
-independent of the study. Reference estimation and feature calculation accept
-observations directly, so both real and simulated histories can use them offline.
-Feature engineering and baseline simulator calibration each consume reference
-outputs independently. Neither calls the other.
+## Dependency Boundaries
 
-Producers and consumers share the meaning of a record without importing each
-other's implementations. The training workflow joins features and simulation
-truth and passes eligible examples to the fit routines. The classifier and
-conditional beta models can be fitted and called independently. Real inference
-uses the fitted functions, their transformations and the applicable probability
-rules. Execution reads a snapshot supplied by the replay caller. The caller
-passes fills back to the ledger. This ordering keeps the two components
-independent. Evaluation consumes experiment records without importing model
-or account implementations.
+Python imports point from a consumer to the public contracts it needs:
 
-A validation finding can prompt orchestration to run a revised specification
-under a new identity. The simulator, evaluator and reporting code have no
-reason to invoke model training in response to a result. Imports have no
-provider, job-submission or output-writing side effects.
+- Provider access is independent of `hedging`. Only real-data acquisition uses
+  provider clients; observation, estimation and replay calculations are offline.
+- Domain has no research implementation dependencies. Reference uses domain.
+  Simulation contracts use domain. A DGP uses its own helpers/calibration;
+  calibration may consume public reference results.
+- Samples use domain and simulation contracts. Model contracts use domain and
+  the supplied reference feature vocabulary; training assembly may use samples.
+  Inference cannot import truth, generators or training assembly.
+- Concrete models may use prediction contracts, verified populations and common
+  fitting helpers, but cannot import another model's implementation. DGP owners
+  likewise cannot import another DGP's internals. Internal files of one owner
+  may depend on one another.
+- Probability calibration and combination use prediction records, not fitted
+  algorithms. Decision uses forecast contracts. Execution and Ledger each use
+  accounting records and cannot import or call each other.
+- Replay coordinates Execution and Ledger. Evaluation consumes public result
+  tables and domain identities, never model/account implementations. Notebooks
+  call these owners; owners never import notebooks.
 
-### Public interfaces and dependency rules
+Imports are acyclic and cause no network access, provider connection, research
+output writes or job submission. Public changes update callers, examples and
+relevant tests together. Internal changes do not require unrelated owners to change.
 
-The table lists direct **project imports** in production, including selective
-re-exports. Names in the real-data and simulation rows are relative to
-their respective packages. External libraries are omitted. Following the
-edges gives the transitive dependencies. The outer workflow in the data-flow
-diagram is the caller that passes artifacts between these owners.
+## Architectural Invariants
 
-| Module or package | Direct project imports | Contract or responsibility |
-| --- | --- | --- |
-| `finance_data_access` | `clients`, `config`, `databento`, `errors`, `lseg`, `wrds` | The provider facade publishes connection settings, adapters, client and errors. Internally, `clients` uses the configuration and three adapters. The adapters use `_base`, `config` and `errors`. Both `_base` and `config` use `errors`. |
-| `hedging`, `hedging.paths`, `hedging.observations`, `hedging.mechanisms` | None | The root has no exports. Paths locate caller-selected resources. Observations owns `ObservationHistory`, `TradingCalendar`, `PairSelection` and input normalization. Mechanisms owns only the four public state names and their stable iteration order. |
-| `hedging.real_data` | `panel` | Team entry point for preparing CIZ observations or loading the saved study. `panel` owns `CizPreparation` and uses `ciz`, `cohort_io` and the public observations API. |
-| Preparation specialists | `universe` uses `ciz`, `cohort_io` and observations. `wrds_cohort` uses `cohort_io` and the `finance_data_access` facade. `ciz` and `cohort_io` have no project imports. | Membership, CIZ interpretation and formation coverage belong to preparation. Only study acquisition can import providers from research code. |
-| `hedging.reference` | Observations | Owns the sequential estimate, `ReferenceResult`, feature settings and named feature schema. Slow and fast fits share numerical helpers. Feature construction consumes the existing prediction errors. |
-| `hedging.simulation` | `contracts`, with deferred access to `gaussian` for three M2 names | Publishes `SimulationOutput`. Explicit lookup of an M2 Gaussian name resolves its original public function or type. |
-| `hedging.simulation.contracts` | Observations | Owns observable/truth separation, versioned source stamps, per-path manifest and truth field names, and the shared feature-artifact operation. |
-| `hedging.simulation.gaussian` | Contracts, mechanisms and observations and type-only `CalibrationResult` from `calibration` | Owns the baseline law, settings, streams, generation digest and `SimulatedFamily` with replay diagnostics. |
-| `hedging.simulation.calibration` | Observations and reference | Owns the historical calibration period, settings and `CalibrationResult` for the Gaussian baseline. |
-| `hedging.samples` | Observations, mechanisms and the public simulation contract field names | Owns `SamplePlan`, split assignment, independent expected clocks, horizon alignment, `SupervisedSamples` and delivery reconciliation. |
-| `hedging.models` and `models.contracts` | The facade exports `Experiment` and `Signals` from contracts. Contracts uses the clock, mechanism names and reference feature vocabulary. | Contracts owns the expected prediction keys, component stages, unclipped levels, statuses and source metadata. |
-| `models.training` | Model contracts, reference feature vocabulary and M2 sample verification | Admits one role, verifies alignment and binds the population and weights. Only this model entry point needs supervision infrastructure. |
-| `models.estimators`, `models.probabilities`, `models.combination` | Model contracts and mechanism names | Independently fit the three baseline routes, calibrate or adjust probabilities, and combine compatible records. Inference does not import simulation, training assembly or provider code. |
-| `hedging.decision` | Model forecast contracts | Owns constraint placement, the instruction valid at the next close and the common-start revision target. Execution and ledger state remain with replay. |
+1. Observe at close t, execute at t+1, first complete return at t+2. Horizons
+   2/3 count market sessions. Computation cutoff and permitted initialization
+   history are separate.
+2. Labels, future beta, family roles, seeds and mechanism-coded path identities
+   never enter inference features. Related paths remain in one frozen role.
+   Training, tuning, calibration and final evaluation are distinct.
+3. Prior correction uses the population represented by calibrated probabilities.
+   Named states and source/target priors are explicit. The research design
+   determines the valid probability protocol.
+4. Ledger alone owns actual holdings/cash. Replay books corporate actions and
+   prior-holding gains before close fills/costs and end state. No trade does not
+   mean no economic event; missing valuation is not zero loss.
+5. Initialization, liquidation and hard limits override ordinary bands. Stale
+   unfilled instructions expire. Each method/band has independent account state.
+6. Share accounting needs prices and economic events. Total returns alone
+   support only labeled idealized return replay. Neither may double-count
+   distributions or apply new holdings to earlier returns.
+7. Evaluation follows prespecified populations and economic protocols. A/B may
+   use different units and resampling. Dropping missing outcomes cannot replace
+   coverage reconciliation.
 
-**Import and call boundaries.** Python initializes parent packages on a
-submodule import. The real-data facade loads panel preparation. Only study
-acquisition imports provider code. Importing the simulation package, its
-contracts, sample alignment or calibration leaves the Gaussian algorithm
-unloaded. Importing Gaussian generation leaves reference and calibration
-unloaded. The type annotation on its input accounts for the static edge to
-calibration. Passing a fitted calibration record is the caller's job.
-Reference and operational features have no path to real-data acquisition,
-simulation or supervision. A generator can use public contracts, and owns
-its implementation and diagnostics. Private calls between generators or
-from sample alignment into a generator would couple their development.
+These address concrete counterexamples: skipping a missing session changes a
+forecast horizon; calibrating on validation data leaks information; splitting
+related paths gives false independence; applying close fills to earlier returns
+changes P&L.
 
-**Public paths.** Use the owners' declared exports across subsystems.
-`hedging.real_data` publishes the common CIZ preparation functions.
-`hedging.simulation` publishes the shared output. Gaussian callers use
-`hedging.simulation.gaussian`. Explicit access to the three M2 Gaussian
-names at the package root is the compatibility exception. Helpers shared
-inside a subsystem, internal frames and random streams carry no compatibility
-promise. The [observation guide](observations.md) and
-[simulation guide](reference-simulation.md) show the supported calls. The
-[model handoff](model-handoff.md) owns the forecast exchange protocol and executable example.
+## Extension Points
 
-Owners can change internal algorithms against the same interface. Changes to
-a public path, key, unit, clock, availability or source boundary require an
-impact review. Migrate producers, callers, guides and tests together and
-identify any products that need regeneration. A new production module must
-have an owner and pass the dependency and behavioral checks below.
+Fit another classifier in a notebook and publish `Probabilities`, or publish
+`ExpertLevels` / `Forecasts` from an independent beta model. Calibration,
+combination, decision and replay remain unchanged. Reusable implementations
+can live under `models/<owner>.py` or `models/<owner>/`; private file organization
+is local to that owner.
 
-## Interface Contracts
+A causal feature producer accepts observable history/reference outputs, declares
+its columns and version, and feeds the same sample/Signals boundary. Demonstrate
+future-perturbation invariance and keep metadata out of predictors. An independent
+DGP returns `SimulationOutput` with requested lives, source and separate truth.
+Changing DGP or feature specification invalidates dependent fits/calibration
+even when interfaces remain compatible.
 
-**Observations and reference state.** Identify the stock or simulated path,
-market session, return interval and time the information became available.
-Stock and market inputs are simple total returns less the risk-free return
-for the same interval, expressed as decimals. Keep market and stock availability
-separate. During a stock suspension, market sessions still count toward the
-forecast horizon. A multi-session stock return leaves the single-session
-observation missing. Preserve the facts and reasons needed to distinguish
-observation validity, common estimation eligibility, estimator readiness,
-tradability and valuation availability. Provider-specific codes are interpreted
-at the preparation boundary.
+Notebook parameters select windows, transforms, regularization, priors, bands,
+costs and scenarios. Reuse predictions when only trading assumptions change;
+rerun replay when bands/costs or account rules change; reuse per-observation
+results for permitted summary changes. New states, horizons or accounting rules
+require research approval and contract changes. No registry, plugin system or
+workflow engine is required.
 
-The reference output distinguishes the estimate and scale available before
-the current observation, the current prediction residual, and the estimate
-after the permitted update. It records when an estimate is unavailable or an
-update was skipped. Features use the prior state to assess today's innovation.
-Month-end simulator calibration can use the updated beta and summarize the
-same residual series over its own window. See [reference estimation and
-simulator calibration](research-design.md#reference-estimation-features-and-simulator-calibration).
+## Verification
 
-**Adding a simulator.** A producer can construct `SimulationOutput` directly.
-Supply an `ObservationHistory` with opaque, label-independent path keys, true
-beta and one fixed mechanism per path in a separate table, and a manifest
-declaring each path's family, clock, birth, first eligible signal and end.
-The output binds the DGP identity, specification version and concrete generation
-ID to truth and to features computed from history alone. The manifest also
-identifies the underlying innovation group. Keep this identity across all
-variants sharing primitive randomness, including variants with different
-family names or DGPs. Use a common group for connected sets of dependent
-paths. Model matrices receive only the declared observable columns.
+Existing architecture tests discover imports, check cycles, owner boundaries,
+public access and isolated import behavior. Contract tests check clocks, source,
+schema, completeness and mutable-record tampering. Behavioral tests use
+independent arithmetic and future perturbations for causality, alignment,
+priors and accounting.
 
-The Gaussian family extends this record with its sampled stock/month, settings
-and scales. Independent producers can use the plain record and retain their
-own replay information. The outer workflow declares the expected clocks,
-requested paths, experiment and split protocol. One plan covers related
-variants across roles. Each verified model input or evaluation delivery uses
-one DGP and version. Identifying shared draws and selecting comparable
-populations require the producer's lineage and the researcher's protocol.
-See the [experiment rules](research-design.md#experiments-across-generating-processes).
+The synthetic notebook and integration tests exercise an alternative model and
+feature through shared prediction, replay and evaluation. Independent DGP and
+parameterized replay tests protect the other extension points. Ruff, pytest,
+Coverage and the shared check script remain the engineering tools; passing them
+does not establish economic effectiveness or validate real-market data.
 
-**Supervision and forecasts.** Each simulated trajectory has a unique path ID.
-Join signal-session features to the generating label for that path. For beta
-supervision, look up the same path's true beta at the target session, counting
-the horizon in market sessions.
-Use the family ID to keep related trajectories in the same training, tuning,
-probability-calibration or final-evaluation group. Retain the raw future beta,
-the matching prior reference beta, the generating mechanism and availability
-for each target. The mechanism label describes the path, including its quiet
-sessions. A path near its end may supply a class label and a two-session target
-while its three-session target is unavailable. Methods compared on the same
-prediction task follow the same sample protocol. Family and truth fields stay
-outside operational features.
-
-Conditional models publish beta **levels** keyed by mechanism (N, O, V or B)
-and horizon. A model fitted to corrections adds back the reference beta from
-its own signal date. Distinguish raw probabilities, calibrated probabilities
-with their effective source prior, and probabilities adjusted to a named target prior.
-The combination receives the last of these and matches mechanisms by identity.
-All methods identify the series, method, signal session and target session on
-their unclipped forecast. Fitted transformations accompany the model that
-needs them at inference.
-
-The [model handoff](model-handoff.md) specifies the records and hand-calculated
-examples for the three M3 owners. The classifier fit records its measured
-training prior. Probability calibration records its own effective source prior
-and checks first-stage alignment against the training prior. Prior adjustment
-reads the source from the calibrated artifact and records the target prior.
-Each direct head records its eligible training population and base prior by
-horizon. The [research protocol](research-design.md#effective-priors-and-probability-adjustment)
-defines the weights, support checks and transfer assumptions.
-
-**Instructions and account results.** An instruction identifies the strategy,
-instrument, formation close, valid execution close, target ratio and band.
-The ratio and band use SPY dollars per dollar of stock notional. Positive SPY
-shares denote a short position in this study. Orders describe requested
-trades. Fills record executed quantities, prices and costs under the stated
-backtest convention. Retain the return interval, beginning exposures,
-execution and valuation status, and the units of turnover, fees and P&L.
-Gross squared-return loss, costs in basis points and after-cost P&L remain
-separate measures.
-
-### Four counterexamples that constrain the interfaces
-
-1. **A probability can carry the wrong prior.** Suppose mechanism B accounts
-   for 25% of weighted training windows but 10% of an unweighted calibration
-   sample. Applying a prior correction with a 25% denominator to probabilities
-   calibrated to the 10% population distorts the mixture. Record the effective
-   source prior, align calibration sampling or weights with it, and check target
-   class support. Fit or select direct beta comparisons with matching horizon
-   and target-prior weights. See [simulation-trained models](research-design.md#simulation-trained-models)
-   and [benchmark comparisons](research-design.md#benchmarks-and-final-evaluation).
-2. **A forecast can fit within a split while its score crosses the boundary.**
-   In A, pair the three-session forecast from `t−1` and the two-session forecast
-   from `t` for the same `t+2`. Take their unclipped difference, add it to the
-   common old hedge derived from the pre-event reference beta, then apply limits.
-   A five-session score extends through `t+6`. Select common events causally
-   under the cooldown rule, then check the entire scoring window and record
-   exclusions. The result measures a
-   fixed-coefficient revision. See [Experiment A](research-design.md#experiment-a-common-start-revision-diagnostic).
-3. **Equal total returns can lead to different orders.** For one SPY share
-   short, a price rise from USD 100 to USD 102 and a flat USD 100 price with a
-   USD 2 dividend both imply a 2% total return. The price rise changes pre-trade
-   share value. The dividend creates a cash obligation. Identify replay capability
-   on each result. A return-only study reports idealized returns and a turnover
-   proxy. A share-and-cash replay requires verified prices, corporate actions,
-   dividends and exit information, with each cash flow booked once. See
-   [trading and accounting](research-design.md#automatic-trading-and-accounting).
-4. **Intersecting two result sets can hide an observation both methods lost.**
-   Evaluation receives the expected stocks and sessions or accepted events
-   independently of method outputs. It reconciles expected and received keys,
-   distinguishing a documented exclusion, unexpected missing data and an
-   omitted calculation. A valued no-trade day still contributes. For B, the
-   unhedged comparison uses the same actual beginning stock exposure and dates.
-   Compare on common support and report coverage. See [Experiment B](research-design.md#experiment-b-full-sequential-strategy).
-
-## Orchestration
-
-The outer workflow selects the split protocol and input versions, passes each
-stage its designated data, and records outputs. Formation data establish the
-cohort and permitted initial history. Development data supply simulator
-statistics. Once candidate
-forecasts and replay rules are ready, a development-period zero-band replay
-informs candidate bands. Validation compares paths under the prespecified
-selection protocol. Freeze models, priors, rules and evaluation settings
-before independent simulation and real holdout evaluation. Reference statistics
-and positions continue their sequential updates during the holdout.
-See [data splits](research-design.md#data-splits-and-information-time) and
-[validation and freezing](research-design.md#development-validation-and-freezing).
-
-Experiment B owns the inner clock. At the `t+1` close, settle the ending
-interval on its beginning exposures and process applicable corporate actions.
-Give Execution the split-adjusted pre-trade snapshot, current market facts
-and the instruction formed at `t`. Apply initialization, liquidation and
-hard-limit rules before ordinary band rebalancing. When both legs can trade,
-restore the stock leg to its fixed notional. For ordinary SPY rebalancing,
-retain actual shares within the band and trade to target outside it. If either
-leg cannot trade, retain positions and let that instruction expire. Book fills
-and costs once. The resulting exposures first affect the full interval ending at `t+2`.
-Today's forecast can form a new instruction for the next execution opportunity.
-Experiment A uses common events, pre-event reference estimates, forecasts and
-realized returns and can run independently of this replay.
-
-## Artifact Lifecycle
-
-Record each reusable artifact's input versions, applicable sample or path
-families, method and settings, seed where used, code revision and direct
-upstream artifacts. Useful handoffs are the development calibration table,
-simulation specification, aligned samples, fitted models and transformations,
-dated forecast components and combinations, and per-observation results with
-coverage reasons. Project data-access restrictions apply to intermediate and
-rendered outputs as well as raw records. A caller can pass data in memory
-or identify a saved artifact explicitly.
-
-| Change | What can be reused and where work resumes |
-| --- | --- |
-| Reference rule or data definition | Reuse unaffected raw inputs. Recompute affected observations, reference estimates and features. A changed development calibration table propagates through simulated paths, fitted models and evaluation. |
-| DGP, version or scenario | Preserve unaffected source observations. Generate the new population under its own identity and rebuild affected plans and samples. A new training population calls for refitting and probability calibration. A prespecified stress evaluation uses the frozen fit and independent evaluation families. |
-| Classifier implementation | With unchanged features and sample protocol, reuse conditional beta forecasts. Refit or revalidate probability calibration, then recompute combinations, validation choices and dependent results. |
-| Target prior | Reuse fixed calibrated probabilities and conditional means when their assumptions still apply. Redo prior adjustment and combination, match the direct beta fit and comparison weights, then revisit selection and replay. |
-| Limits, bands, or execution timing | Limits can reuse raw forecasts but affect both experiments. Each changed band requires its own B replay and a check of turnover-based comparisons. Changing the execution clock requires rechecking supervision, forecast horizons and evaluation windows. |
-| Evaluation or presentation | Reuse per-observation results when they contain the required exposures, outcomes and reasons. Recompute affected comparisons and intervals for a protocol change. Display changes can reuse evaluation products. Identify analyses added after final testing as exploratory. |
-
-## Verification and Integration
-
-Agree on small hand-calculated examples before developing separate components.
-One observation fixture can exercise both real and simulated entry points,
-including a missing stock session. Changing future returns or simulated truth
-must leave earlier features unchanged. Two paths in one family with distinct
-true betas should match their own truth and stay in the same split. Model
-developers can test named one-hot probabilities and distinct conditional beta
-levels against the same expected forecast. Experiment A can use a two-date fixture whose forecasts
-share a target near a split boundary.
-
-Execution and ledger developers can work independently from a snapshot and a
-modeled fill. A short integrated replay with a fill, a suspension and a
-dividend or split should reproduce beginning and ending exposures, fees and
-interval P&L by hand. Omit an expected result for both methods to exercise
-coverage reconciliation. Verify B's aggregation across stocks within each
-date and then across dates, using the prespecified comparison set. A and B
-can share statistical functions while retaining their own observations,
-weights and uncertainty settings.
-
-Land shared fixtures and their behavioral contracts with their callers.
-Use synthetic inputs for integration on team branches and in CI. Follow the
-checkout's [verification instructions](../README.md) and
-[contribution process](../CONTRIBUTING.md#validation-and-data). Where the
-shared Local Quality Checks entry point is available, CI and developers run
-the same checks on their selected delivery sources and tests. Check that new contract tests
-are included. Contract tests check software compatibility. Data coverage,
-simulator adequacy and holdout performance require separate research evidence.
-
-### Fitness checks by failure mode
-
-| Check | Evidence provided |
-| --- | --- |
-| Static imports | Discover production modules under both roots, resolve project imports and check cycles, explicit allowed directions, type-only exceptions and named private imports. The historical pilot and baseline sit outside the production graph. The contracts module and sample builder cannot import a concrete DGP. |
-| Import-time behavior | Import each public research entry in a fresh interpreter against this checkout. Check loaded modules, validate facade object identity and guard observable I/O and research calls. Explicit M2 compatibility lookup is tested separately from ordinary imports. |
-| Local contract and behavior | Use an independent clock, explicit windows, frozen path lives and a family map to reject lost sessions or paths, mixed versions and cross-role batches. Quiet-mechanism relabeling preserves observable keys, ordering and values. Changed future observations cannot change past features. |
-| Integration | Run the Gaussian example and an independent hand-written path table through reference, features, sample construction and delivery. Test different DGPs reusing a local generation ID, shared draws given new family names, and a session lost from both delivered tables. The [model handoff](model-handoff.md#shared-fixture) supplies independent acceptance examples for future candidate adapters. |
-| Research review | Review data permissions and vintages, matched effective priors, statistical assumptions and simulator adequacy separately. Reproducible local tests establish the measured software behavior. |
-
-The shared quality entry point includes explicitly selected delivery files before
-staging. See the [quality instructions](../README.md#local-quality-checks).
-Future Import Linter contracts can express transitive `forbidden` imports
-from providers to research, from shared simulation contracts to algorithms, and from reference to training. A `protected`
-provider entry can admit study acquisition. Candidate `independence`
-checks suit separate classifier and expert implementations, or execution and
-ledger, once those components exist. An `acyclic_siblings` check can protect
-peer packages as they grow. A linear `layers` rule would incorrectly order
-independent artifact consumers. Keep the type-only exception scoped to the
-calibration record. Fresh-process imports, time alignment, truth isolation
-and artifact compatibility still require runtime or behavioral tests.
-
-## Physical Package Structure
-
-| Delivered location under `src/` | Reason for the boundary |
-| --- | --- |
-| `finance_data_access/` | Provider lifecycle and request API shared independently of this study. |
-| `hedging/observations.py`, `paths.py`, `mechanisms.py` | Independent contracts for observations, resource location and named mechanism identity. All three are usable offline. |
-| `hedging/real_data/` | CIZ interpretation, membership I/O, panel preparation, universe and WRDS cohort acquisition change with the real data source and study population. |
-| `hedging/reference.py` | Reference estimation and causal features share the fit helpers and residual series. Distinct functions expose their separate outputs. |
-| `hedging/simulation/` | `contracts.py` owns the shared delivery. `gaussian.py` implements the baseline and `calibration.py` estimates its historical inputs. A new DGP needs only its method and a compatible output. |
-| `hedging/samples.py` | Family assignment, scope, alignment, and delivery verification share one sample plan. |
-| `hedging/models/` and `hedging/decision.py` | Prediction contracts are independent of fitted algorithms. Only the training adapter accesses M2 supervision. The decision consumer applies the experiment's limits to published forecasts. |
-
-The two top-level packages ship in one distribution. Notebook and CLI callers
-use the installed package. File-independent records and explicit provenance
-support exchanges between research stages. For existing serialized Python
-instances, consult the [module migration notes](reference-simulation.md#module-path-migration).
-
-In M4 the independent replay, accounting and evaluation
-contracts guide the grouping of execution, ledger, experiments and reports.
-These future names are suggestions. Research settings and data requirements
-are governed by the [research design](research-design.md#implementation-handoff).
+This map draws on [rust-analyzer](https://rust-analyzer.github.io/book/contributing/architecture.html)
+and [ARCHITECTURE.md](https://matklad.github.io/2021/02/06/ARCHITECTURE.md.html).
+[Qlib](https://github.com/microsoft/qlib/blob/main/docs/introduction/introduction.rst)
+illustrates independently usable research components;
+[harness engineering](https://openai.com/index/harness-engineering/) motivates
+executable boundaries. Their broader platform machinery is outside this project.

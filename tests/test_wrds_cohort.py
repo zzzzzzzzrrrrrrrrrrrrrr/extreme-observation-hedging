@@ -17,7 +17,7 @@ from hedging.real_data.cohort_io import (
     load_fixed_cohort,
     positive_permnos,
 )
-from hedging.observations import PairSelection, TradingCalendar
+from hedging.domain import PairSelection, TradingCalendar
 from hedging.real_data import load_study_observations, prepare_ciz_observations
 from hedging.real_data.universe import formation_coverage, formation_eligible_pool
 

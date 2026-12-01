@@ -6,7 +6,7 @@ from numbers import Integral, Real
 import numpy as np
 import pandas as pd
 
-from .observations import ObservationHistory, PairSelection
+from hedging.domain import ObservationHistory, PairSelection
 
 __all__ = [
     "ReferenceSettings",

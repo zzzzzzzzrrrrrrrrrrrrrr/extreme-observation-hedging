@@ -7,14 +7,17 @@ hedge, and the losses from reacting too much or too little.
 
 ```text
 src/finance_data_access/   Reusable provider configuration, connections and requests
-src/hedging/               Observations, mechanisms, reference estimates and supervision
+src/hedging/               Reference estimation, sample plans and project paths
+  domain/                  Market clock, observable histories and mechanism identities
   real_data/               Study-specific acquisition, cohort checks and CIZ preparation
   simulation/              Shared path deliveries, Gaussian baseline and its calibration
-  models/                  Model inputs, fitted baselines and unclipped prediction outputs
+  models/                  Independent fitted methods and sourced, unclipped forecasts
+  strategy/                Decisions, execution, accounts and clocked replay
+  evaluation/              Coverage, paired outcomes and statistical inference
 tests/                     Contract, integration and provider tests
 scripts/                   Shared development checks and offline acquisition audits
 docs/                      Research design, architecture and usage guides
-notebooks/                 Executable research sources
+notebooks/                 Jupyter research sources (.ipynb)
 data/                      Local inputs and prepared data (ignored)
 reports/                   Local rendered output (ignored)
 ```
@@ -29,7 +32,7 @@ Use `hedging.real_data` for the saved-study and in-memory CIZ entry points.
 Use `hedging.simulation.gaussian` for baseline generation and
 `hedging.simulation.calibration` for its development calibration.
 Other DGPs can deliver `hedging.simulation.SimulationOutput` to the same
-feature and supervision pipeline. The [architecture](docs/architecture.md#software-dependencies)
+feature and supervision pipeline. The [architecture](docs/architecture.md#dependency-boundaries)
 identifies the owner and supported import path for each shared contract.
 
 The [reference and simulation guide](docs/reference-simulation.md) runs a
@@ -37,18 +40,20 @@ synthetic example through causal EW estimation and features, development-only
 simulator calibration, N/O/V/B path generation and family-grouped supervision
 at two and three sessions. The [model handoff](docs/model-handoff.md#run-the-m3-baseline)
 runs the candidate classifier, conditional and direct beta regressions, probability
-calibration and prediction combination on synthetic inputs. Decision functions
-turn forecasts into dated instructions or common-start targets. Formal real-data
-calibration and share-level replay have separate data and research requirements.
-The [acquisition audit](docs/acquisition-audit.md) records the fixed-cohort query,
-per-year coverage, terminal evidence, outstanding inputs and reproduction commands.
+calibration and prediction combination on synthetic inputs.
 
-The [working research design](docs/research-design.md) specifies the full study:
-calibrate simulations from real development data, train shared state-probability
-and conditional-beta-mean models, and apply their predictions to hedge decisions
-on real histories. It separates hedge targets from actual trading and evaluates
-risk, turnover and costs on held-out data. This simulation-trained pipeline is a
-design to implement and validate, not an existing end-to-end result.
+The [synthetic research notebook](notebooks/synthetic-replay.ipynb) runs both
+experiments end to end. It fits on artificial families, compares forecast
+errors, scores common-start revisions, and replays separate share-and-cash
+accounts. A Gaussian naive Bayes replacement and an explicitly declared causal
+feature use the same downstream interfaces. The notebook also illustrates paired
+risk, costs and a synchronized date-block interval. Follow the [execution and evaluation guide](docs/execution-replay.md)
+to start from existing forecasts, return series or execution records.
+The [acquisition audit](docs/acquisition-audit.md#inputs-for-calibration-and-account-replay)
+records the evidence needed for formal real-data calibration and execution.
+
+The [working research design](docs/research-design.md) specifies the formal
+study. Engineering examples and candidate settings are exercised on synthetic data.
 
 Use that document for the sample, model inputs and outputs, execution timing,
 validation choices and final evaluation. Keep personal submissions and private
@@ -249,28 +254,32 @@ Keep raw inputs and prepared tables separately under `data/` or the configured
 external directory. Data and credentials are excluded from the public
 repository. A clone needs its own authorized inputs and access configuration.
 
-## Research reports
+## Research notebooks
 
-From the checkout root, with the project environment selected as described under
-Installation and the local `cohort_2005_ciz` extract present, audit the saved
-membership against the formation snapshot and history, then check follow-up
-coverage through 2025.
+Open `notebooks/synthetic-replay.ipynb` in Jupyter with the selected project
+kernel, then restart the kernel and run all cells. It uses synthetic inputs
+only and demonstrates model substitution, common-start revisions, independent
+accounts and paired evaluation. The integration test also executes its code
+cells without requiring Quarto.
+
+`notebooks/cohort-coverage.ipynb` uses the authorized local `cohort_2005_ciz`
+extract. It checks saved membership against formation records and coverage
+through 2025. When `selected_stocks_2005.csv` is present, it also checks that
+independently recorded membership. The fixed stock list is
+`cohort_2005_ciz/cohort.parquet` under the configured data directory.
+
+Notebooks are the only research sources. Save shared notebooks without licensed
+records in their outputs. Quarto is an optional, separately installed renderer
+that consumes the same `.ipynb` files; no parallel source or conversion step is
+needed. For example, after executing and inspecting a notebook:
 
 ```bash
-uv run --locked quarto render notebooks/cohort-coverage.qmd --output-dir ../reports --execute-daemon 0
+quarto render notebooks/synthetic-replay.ipynb --to html --output-dir ../reports
 ```
 
-The coverage report reads the formation snapshot, history, study returns and
-both saved cohort copies. When the companion `selected_stocks_2005.csv` is
-present, it also checks the exact membership against that list. Open
-`reports/cohort-coverage.html` for the aggregate tables. The formation-date stock list is in `cohort_2005_ciz/cohort.parquet`
-under the data directory.
-
-Keep shared analysis sources in `notebooks/` and generate reports from those
-sources with Quarto, installed separately. Set `QUARTO_PYTHON` if needed to
-select the same interpreter as the notebook kernel. Choose fonts available on
-the rendering machine. See [Quarto's notebook workflow](https://quarto.org/docs/computations/python.html#workflow).
-
-Rendered outputs in `reports/` are ignored by Git. Keep individual submissions
-and private working files outside the checkout or in a local exclude list;
-shared ignore rules describe file categories used by the team.
+HTML, PDF or Word exports belong in ignored `reports/`. Quarto does not execute
+notebooks by default; request `--execute` only when intending to rerun the cells
+and select the project interpreter with `QUARTO_PYTHON` if needed. See
+[Quarto's notebook workflow](https://quarto.org/docs/computations/python.html#workflow).
+Keep individual submissions and private working files outside the checkout
+or in a local exclude list.

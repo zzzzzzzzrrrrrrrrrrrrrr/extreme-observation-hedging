@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import pandas as pd
 
-from hedging.mechanisms import MECHANISMS
-from hedging.observations import TradingCalendar, prepare_observations
+from hedging.domain import MECHANISMS
+from hedging.domain import TradingCalendar, prepare_observations
 
 from .contracts import SimulationOutput
 

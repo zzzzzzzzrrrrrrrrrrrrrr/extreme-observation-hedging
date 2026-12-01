@@ -7,7 +7,7 @@ import pandas as pd
 
 from .ciz import SINGLE_SESSION_RETURN_FLAGS, ciz_dates, ciz_numeric
 from .cohort_io import SPY_PERMNO, positive_permnos
-from hedging.observations import ObservationHistory, PairSelection
+from hedging.domain import ObservationHistory, PairSelection
 
 __all__ = [
     "formation_eligible_pool",

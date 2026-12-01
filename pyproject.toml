@@ -35,9 +35,16 @@ dependencies = [
     "yfinance>=1.7.0",
 ]
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["finance_data_access*", "hedging*"]
+include = ["finance_data_access", "finance_data_access.*", "hedging", "hedging.*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [dependency-groups]
 dev = [

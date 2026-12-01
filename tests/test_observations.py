@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from hedging.observations import PairSelection, TradingCalendar, prepare_observations
+from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 
 
 @pytest.fixture

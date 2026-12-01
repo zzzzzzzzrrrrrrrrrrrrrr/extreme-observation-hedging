@@ -6,7 +6,7 @@ from numbers import Integral, Real
 import numpy as np
 import pandas as pd
 
-from hedging.models.contracts import Forecasts
+from hedging.models import Forecasts, ReferenceInputs, Signals
 
 __all__ = ["hedge_instructions", "revision_targets"]
 
@@ -34,7 +34,15 @@ def _shift_sessions(calendar, sessions, offset):
     return pd.array([shifted[s] for s in sessions], dtype=dtype)
 
 
-def hedge_instructions(forecasts: Forecasts, *, strategy_id, hedge_id, band, limits):
+def hedge_instructions(
+    forecasts: Forecasts,
+    *,
+    strategy_id,
+    hedge_id,
+    band,
+    limits,
+    fallback: Forecasts | None = None,
+):
     """Issue a short-positive SPY ratio for the next close, using the t+2 level."""
     forecasts = replace(forecasts)
     lo, hi = _limits(limits)
@@ -55,12 +63,63 @@ def hedge_instructions(forecasts: Forecasts, *, strategy_id, hedge_id, band, lim
         or band < 0
     ):
         raise ValueError("Supply a finite nonnegative ratio band")
+    for delivery in (forecasts, fallback):
+        if delivery is not None and isinstance(delivery.signals, ReferenceInputs):
+            if delivery.signals.market_id != hedge_id:
+                raise ValueError(
+                    "A reference hedge requires the observed market instrument"
+                )
     rows = forecasts.rows.loc[forecasts.rows.horizon.eq(2)].copy()
     clock = forecasts.signals.calendar
     rows["execution_session"] = _shift_sessions(clock, rows.signal_session, 1)
     rows["target_ratio"] = rows.beta_level.clip(lo, hi)
-    # Strategy, source, instrument and signal close together identify an instruction.
-    return rows.assign(strategy_id=strategy_id, hedge_id=hedge_id, band=band)
+    if fallback is not None:
+        fallback = replace(fallback)
+        if (
+            fallback.method_id == forecasts.method_id
+            or fallback.signals.source_id != forecasts.signals.source_id
+            or fallback.signals.calendar.clock_id != clock.clock_id
+        ):
+            raise ValueError(
+                "A named fallback requires the same observation source and clock"
+            )
+        if isinstance(fallback.signals, Signals) and isinstance(
+            forecasts.signals, Signals
+        ):
+            if (
+                fallback.signals.identity != forecasts.signals.identity
+                or fallback.signals.content_id != forecasts.signals.content_id
+                or fallback.experiment != forecasts.experiment
+            ):
+                raise ValueError(
+                    "Fitted fallback inputs and experiment differ from the primary delivery"
+                )
+        keys = ["series_id", "signal_session"]
+        alternative = fallback.rows.loc[fallback.rows.horizon.eq(2)].set_index(keys)
+        expected = pd.MultiIndex.from_frame(rows[keys])
+        if (
+            len(alternative) != len(expected)
+            or not expected.isin(alternative.index).all()
+        ):
+            raise ValueError(
+                "Fallback and primary forecast must cover the same signals"
+            )
+        alternative = alternative.reindex(expected).reset_index(drop=True)
+        rows = rows.reset_index(drop=True)
+        use = ~rows.status.eq("available") & alternative.status.eq("available")
+        rows["primary_status"] = rows.status
+        rows["target_method_id"] = rows.method_id.where(~use, fallback.method_id)
+        rows.loc[use, "target_ratio"] = alternative.loc[use, "beta_level"].clip(lo, hi)
+        rows.loc[use, "status"] = "available"
+        rows["fallback_method_id"] = fallback.method_id
+        rows["fallback_status"] = alternative.status
+    return rows.assign(
+        strategy_id=strategy_id,
+        hedge_id=hedge_id,
+        band=band,
+        limit_low=lo,
+        limit_high=hi,
+    )
 
 
 def revision_targets(forecasts: Forecasts, *, limits):
@@ -106,6 +165,8 @@ def revision_targets(forecasts: Forecasts, *, limits):
             "Pre- and post-signal forecasts refer to different target sessions"
         )
     rows["target_ratio"] = (
-        (rows.old_hedge + rows.beta_level - rows.prior_level).clip(lo, hi).where(ready)
+        (rows.old_hedge + (rows.beta_level - rows.prior_level))
+        .clip(lo, hi)
+        .where(ready)
     )
     return rows

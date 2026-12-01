@@ -87,8 +87,9 @@ Keep each topic in its designated document rather than repeating it here.
   Follow the lifecycle and concurrency limits in the data-access documentation.
 - Run checks appropriate to the change. Local interface tests establish local
   behavior; claims about live access require an actual request and its scope.
-- For changed research results, execute the source from a clean kernel, render
-  the report, and inspect it. Documentation-only edits need no market download.
+- For changed research results, execute the notebook from a clean kernel and
+  inspect its outputs. Quarto rendering is optional. Documentation-only edits
+  need no market download.
 
 ## Review priorities
 

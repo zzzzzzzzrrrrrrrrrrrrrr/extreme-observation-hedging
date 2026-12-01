@@ -53,7 +53,7 @@ def main():
         nargs="+",
         default=[],
         metavar="FILE",
-        help="Additional checkout-relative Python sources or tests for a pre-commit delivery",
+        help="Additional checkout-relative source, test or script in the delivery",
     )
     parser.add_argument(
         "--move",
@@ -71,10 +71,10 @@ def main():
             not path.is_relative_to(ROOT)
             or path.suffix != ".py"
             or not path.is_file()
-            or path.relative_to(ROOT).parts[0] not in {"src", "tests"}
+            or path.relative_to(ROOT).parts[0] not in {"src", "tests", "scripts"}
         ):
             parser.error(
-                f"Expected a Python file under this checkout's src/ or tests/: {name}"
+                f"Expected a Python file under src/, tests/ or scripts/: {name}"
             )
         additional.add(path.relative_to(ROOT).as_posix())
     if sys.prefix == sys.base_prefix:

@@ -1,6 +1,7 @@
 """Audit saved CIZ observations and date coverage without opening a data provider."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -111,6 +112,54 @@ def compare_early_cache(directory, daily, factors, members):
     return result
 
 
+def compare_rf_units(archived, benchmark, *, unit, version, decimal_atol):
+    """Reconcile a separately documented daily RF sample on development dates."""
+    if unit not in {"percent", "decimal"} or not version or not version.strip():
+        raise ValueError("Supply the external release identity and its documented unit")
+    if not np.isfinite(decimal_atol) or decimal_atol < 0:
+        raise ValueError("Supply a decimal tolerance matching the source precision")
+    values = benchmark[["date", "rf"]].copy()
+    values["date"] = pd.to_datetime(values.date, errors="raise")
+    start, end = PERIODS["development"]
+    if (
+        len(values) < 2
+        or values.date.isna().any()
+        or not values.date.is_unique
+        or not values.date.dt.year.between(start, end).all()
+    ):
+        raise ValueError("Supply distinct development dates for the RF unit comparison")
+    source = archived[["date", "rf"]].copy()
+    source["date"] = pd.to_datetime(source.date)
+    match = values.merge(
+        source,
+        on="date",
+        how="left",
+        validate="one_to_one",
+        suffixes=("_benchmark", "_archived"),
+    )
+    expected = pd.to_numeric(match.rf_benchmark).to_numpy(dtype=float)
+    supplied = pd.to_numeric(match.rf_archived).to_numpy(dtype=float)
+    if not np.isfinite(expected).all() or not np.isfinite(supplied).all():
+        raise ValueError("Missing or nonfinite RF on a requested verification date")
+    expected = expected / 100 if unit == "percent" else expected
+    errors = {
+        name: float(np.abs(supplied / divisor - expected).max())
+        for name, divisor in (("decimal", 1), ("percent", 100))
+    }
+    matches = [name for name, error in errors.items() if error <= decimal_atol]
+    discriminates = len(matches) == 1 and np.any(expected != 0)
+    return dict(
+        benchmark_version=version,
+        benchmark_unit=unit,
+        decimal_atol=decimal_atol,
+        dates=len(match),
+        nonzero_dates=int(np.count_nonzero(expected)),
+        max_absolute_error=errors,
+        supported_archived_unit=matches[0] if discriminates else None,
+        status="matched" if discriminates else "ambiguous" if matches else "mismatch",
+    )
+
+
 def period_coverage(stocks, market, factors, sessions, members):
     """Count verified same-interval pairs before any estimator selection policy."""
     observed_market = market.loc[market.status.eq("observed"), "dlycaldt"]
@@ -219,6 +268,10 @@ def audit(directory, earlier_cache, before_dedup):
         else check_before_dedup(before_dedup, daily),
         "study_daily_fields": list(daily.columns),
         "factor_fields": list(factors.columns),
+        "rf_artifact_sha256": hashlib.sha256(
+            (study / "factors.parquet").read_bytes()
+        ).hexdigest(),
+        "rf_field_unit_check": None,
     }
     daily["dlycaldt"] = pd.to_datetime(daily.dlycaldt)
     factors["date"] = pd.to_datetime(factors.date)
@@ -321,8 +374,40 @@ def main():
         type=Path,
         help="Directory for aggregate coverage reports.",
     )
+    parser.add_argument(
+        "--rf-reference-csv",
+        type=Path,
+        help="Independent documented date,rf sample from development only",
+    )
+    parser.add_argument("--rf-reference-unit", choices=("percent", "decimal"))
+    parser.add_argument(
+        "--rf-reference-version", help="Dated release and independent source identity"
+    )
+    parser.add_argument(
+        "--rf-decimal-atol",
+        type=float,
+        help="Rounding tolerance in decimal daily return",
+    )
     args = parser.parse_args()
     result, periods = audit(args.cohort_dir, args.earlier_cache, args.before_dedup)
+    reference_args = [
+        args.rf_reference_csv,
+        args.rf_reference_unit,
+        args.rf_reference_version,
+        args.rf_decimal_atol,
+    ]
+    if any(x is not None for x in reference_args):
+        if any(x is None for x in reference_args):
+            parser.error(
+                "RF verification requires the CSV, documented unit, version and decimal tolerance"
+            )
+        result["rf_field_unit_check"] = compare_rf_units(
+            pd.read_parquet(args.cohort_dir / "study" / "factors.parquet"),
+            pd.read_csv(args.rf_reference_csv),
+            unit=args.rf_reference_unit,
+            version=args.rf_reference_version,
+            decimal_atol=args.rf_decimal_atol,
+        )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "quality.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8"
