@@ -31,12 +31,11 @@ Keep each topic in its designated document rather than repeating it here.
 
 ## Delegation
 
-- Use subagents when independent exploration, context isolation, parallel implementation, or independent review materially improves quality or efficiency. Prefer a single agent for simple or tightly coupled tasks.
-- Delegate context-heavy exploration when useful. Provide bounded, self-contained briefs with relevant context, constraints, and clear acceptance criteria. Return concise findings with evidence and unresolved questions.
-- Use independent context for consequential reviews when warranted. Reviewers should be read-only by default and challenge assumptions through counterexamples, source evidence, or reproducible checks.
-- Parallelize implementation only when dependencies and interfaces permit. Avoid overlapping writes and contention over shared resources. Consider token, latency, and coordination costs.
-- The main agent owns integration, resolution of conflicting findings, and final verification. Missing or blocked checks do not count as passes.
-- All delegates must respect repository constraints, including Git authorization, data security, and research integrity.
+- Use subagents for context-heavy exploration, independent review, or parallel work when the expected benefit exceeds coordination cost. Prefer a single agent for simple tasks.
+- Require independent adversarial review for substantial changes to architecture boundaries, public contracts, information timing, or statistical and accounting logic.
+- For consequential tests, have an independent reviewer derive expected behavior, oracles and counterexamples from the specification before inspecting implementation and existing tests. Add tests only for meaningful uncovered failure modes.
+- Provide bounded briefs and explicit acceptance criteria. Reviewers are read-only by default; parallel implementation requires established interfaces and non-overlapping write scopes.
+- The main agent owns integration, conflicting findings, deduplication and final verification. All delegates must follow repository constraints.
 
 ## Private local context
 
@@ -64,7 +63,8 @@ Keep each topic in its designated document rather than repeating it here.
   home directory, modify `sys.path`, or depend on files outside the checkout
   except explicitly configured private inputs.
 - Imports must not connect, download, submit jobs, or write research outputs.
-  Add abstractions when actual implementations need them.
+- Prefer mature, maintained tools and declarative configuration over custom
+  infrastructure. Add abstractions only for demonstrated needs.
 - When an interface changes, update its callers, documentation, and relevant
   tests together.
 
@@ -88,11 +88,10 @@ Keep each topic in its designated document rather than repeating it here.
   explicit request bounds; paid operations require an agreed cost limit.
 - Do not share open provider clients or concurrently write the same output.
   Follow the lifecycle and concurrency limits in the data-access documentation.
-- Add tests for concrete requirements, meaningful failure modes, public
-  contracts, architectural invariants or regressions.
-- Reuse existing tests and fixtures. Avoid redundant tests, testing third-party
-  libraries without a project-specific reason, and chasing test counts or
-  coverage percentages.
+- Add tests for concrete requirements, public contracts, architectural
+  invariants or regressions. Reuse existing tests and fixtures; avoid redundant
+  checks, third-party retests without a project-specific reason, and test-count
+  or coverage goals.
 - Test observable behavior, not incidental implementation details. Do not
   constrain normal research experimentation or private module organization.
 - During development, run Ruff and targeted checks. Before delivery, use the
@@ -102,7 +101,7 @@ Keep each topic in its designated document rather than repeating it here.
 - Keep routine CI research checks offline and lightweight. Formal experiments,
   licensed data acquisition and expensive statistical validation are separate.
   Local checks establish software behavior; live-access claims need an actual
-  request and its scope.
+  request and its scope. Do not report unrun, blocked or failed checks as passes.
 - Do not expand engineering scope to satisfy self-imposed acceptance criteria.
   New tools, abstractions, tests and configurations must address an actual
   project requirement.
@@ -114,6 +113,6 @@ Keep each topic in its designated document rather than repeating it here.
 
 ## Review priorities
 
-Flag information leakage, silent changes to research definitions, overwritten
-inputs, unsupported results, credential exposure, and unexpected paid requests.
-Prefer concrete corrections over speculative frameworks or formatting changes.
+Prioritize concrete violations of the constraints above over speculative
+frameworks or formatting changes. Distinguish verified defects from missing
+evidence and optional improvements.

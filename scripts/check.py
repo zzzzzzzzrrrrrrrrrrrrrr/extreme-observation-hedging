@@ -155,6 +155,14 @@ def main():
                 [python, "-m", "ruff", "format", "--check", "--no-cache", "--", *files],
             ),
             (
+                "Import contracts",
+                [*uv, "run", "--locked", "--no-sync", "lint-imports", "--no-cache"],
+            ),
+            (
+                "Public interface types",
+                [python, "-m", "pyright", "--pythonpath", python],
+            ),
+            (
                 "pytest",
                 [
                     python,

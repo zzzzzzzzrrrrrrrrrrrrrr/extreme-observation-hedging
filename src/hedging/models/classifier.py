@@ -1,5 +1,6 @@
 """Weighted multinomial logistic baseline for the named mechanisms."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from .contracts import (
 
 if TYPE_CHECKING:
     from sklearn.pipeline import Pipeline
+    from .training import TrainingPopulation
 
 __all__ = ["fit_classifier", "FittedClassifier"]
 
@@ -31,7 +33,7 @@ class FittedClassifier:
     predictors: tuple[str, ...]
     regularization: float
     model: "Pipeline"
-    training_prior: dict
+    training_prior: Mapping[str, float]
     admitted: pd.DataFrame
     feature_columns: tuple[str, ...] = field(kw_only=True)
 
@@ -68,7 +70,11 @@ class FittedClassifier:
 
 
 def fit_classifier(
-    population, *, predictors, regularization, model_id
+    population: "TrainingPopulation",
+    *,
+    predictors: Iterable[str],
+    regularization: float,
+    model_id: str,
 ) -> FittedClassifier:
     """Fit multinomial logistic NLL plus one-half the L2 penalty on slopes."""
     from sklearn.linear_model import LogisticRegression

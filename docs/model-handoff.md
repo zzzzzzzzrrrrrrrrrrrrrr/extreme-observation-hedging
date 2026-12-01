@@ -197,6 +197,14 @@ The model package accepts M2 batches from any DGP satisfying its public contract
 
 A simulated signal carries its producer stamps. A different evaluation DGP requires an explicit `Signals(..., transfer_id=...)` linked to a separately specified transfer study. Real inputs carry their observation version, feature specification and market clock. Model matrices admit the named observable columns alone. Fitted rows, probability rows and expert rows retain missing statuses for the expected economic keys. `Forecasts.rows` exposes the same nine delivery fields for the direct and combined methods. `Forecasts.provenance` identifies the components and population that produced the forecast.
 
+`Probabilities`, `ExpertLevels` and `Forecasts` bind their normalized rows and
+metadata at construction. Their `content_id` identifies that delivery separately
+from the fitted `model_id` or `method_id`. Public consumers call `verify()` before
+using it; callers deriving a delivery with `dataclasses.replace` must likewise
+verify the original first. To publish revised predictions, explicitly construct
+a new artifact from copied rows and declared provenance. In-place edits to a
+published artifact are rejected, including edits to nested forecast provenance.
+
 `hedging.strategy.hedge_instructions(forecasts, strategy_id=..., hedge_id=..., band=..., limits=...)` publishes an instruction for the next session from the two-session forecast. `revision_targets(forecasts, limits=...)` computes A's common-start target using the preceding signal's three-session forecast for the same date. Event selection, fills, actual positions and performance belong to the experiment and replay stages.
 
 

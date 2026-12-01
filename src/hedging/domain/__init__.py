@@ -1,6 +1,16 @@
 """Public market clocks, observable histories and named mechanism identities."""
 
+from typing import TYPE_CHECKING
+
 from .mechanisms import MECHANISMS
+
+if TYPE_CHECKING:
+    from .observations import (
+        ObservationHistory,
+        PairSelection,
+        TradingCalendar,
+        prepare_observations,
+    )
 
 __all__ = [
     "MECHANISMS",

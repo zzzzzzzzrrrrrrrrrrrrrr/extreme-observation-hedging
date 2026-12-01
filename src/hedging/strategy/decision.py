@@ -1,6 +1,6 @@
 """Turn unclipped forecasts into research targets at the signal close."""
 
-from dataclasses import replace
+from collections.abc import Iterable
 from numbers import Integral, Real
 
 import numpy as np
@@ -11,7 +11,7 @@ from hedging.models import Forecasts, ReferenceInputs, Signals
 __all__ = ["hedge_instructions", "revision_targets"]
 
 
-def _limits(values):
+def _limits(values: Iterable[float]) -> tuple[float, float]:
     lo, hi = values
     if (
         not all(
@@ -37,14 +37,16 @@ def _shift_sessions(calendar, sessions, offset):
 def hedge_instructions(
     forecasts: Forecasts,
     *,
-    strategy_id,
-    hedge_id,
-    band,
-    limits,
+    strategy_id: str,
+    hedge_id: int | str,
+    band: float,
+    limits: Iterable[float],
     fallback: Forecasts | None = None,
-):
+) -> pd.DataFrame:
     """Issue a short-positive SPY ratio for the next close, using the t+2 level."""
-    forecasts = replace(forecasts)
+    forecasts.verify()
+    if fallback is not None:
+        fallback.verify()
     lo, hi = _limits(limits)
     valid_hedge = (
         isinstance(hedge_id, str)
@@ -74,7 +76,6 @@ def hedge_instructions(
     rows["execution_session"] = _shift_sessions(clock, rows.signal_session, 1)
     rows["target_ratio"] = rows.beta_level.clip(lo, hi)
     if fallback is not None:
-        fallback = replace(fallback)
         if (
             fallback.method_id == forecasts.method_id
             or fallback.signals.source_id != forecasts.signals.source_id
@@ -122,9 +123,9 @@ def hedge_instructions(
     )
 
 
-def revision_targets(forecasts: Forecasts, *, limits):
+def revision_targets(forecasts: Forecasts, *, limits: Iterable[float]) -> pd.DataFrame:
     """A's common-start target on each signal. Event admission and scoring are external."""
-    forecasts = replace(forecasts)
+    forecasts.verify()
     lo, hi = _limits(limits)
     clock = forecasts.signals.calendar
     signals = forecasts.signals.rows

@@ -1,7 +1,5 @@
 """Combine independent probability and conditional beta-level artifacts."""
 
-from dataclasses import replace
-
 import numpy as np
 import pandas as pd
 
@@ -12,13 +10,16 @@ __all__ = ["combine_forecasts"]
 
 
 def combine_forecasts(
-    probabilities: Probabilities, experts: ExpertLevels, *, method_id
-):
+    probabilities: Probabilities, experts: ExpertLevels, *, method_id: str
+) -> Forecasts:
     """Publish an unclipped horizon forecast on every expected economic key."""
+    probabilities.verify()
+    experts.verify()
     if probabilities.stage != "target_adjusted":
         raise ValueError("Combination requires target-adjusted probabilities")
-    probabilities = replace(probabilities)
-    experts = replace(experts)
+    # Valid target-adjusted records always carry both named priors.
+    assert probabilities.target_prior is not None
+    assert probabilities.calibration_effective_prior is not None
     if (
         probabilities.signals.identity != experts.signals.identity
         or probabilities.signals.content_id != experts.signals.content_id

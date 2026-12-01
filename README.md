@@ -152,10 +152,10 @@ repository root with the project environment selected:
 uv run --locked --no-sync python scripts/check.py
 ```
 
-Use this same command for delivery and CI. During development, run Ruff and
-the tests relevant to the current change. Git and uv must be
-available on `PATH`; Ruff, pytest, and pytest-cov are installed by the default
-`dev` group.
+Use this same command for delivery and CI. During development, run Ruff,
+targeted Pyright checks and the tests relevant to the current change. Git and uv
+must be available on `PATH`; the default `dev` group installs the check tools.
+Pyright includes a locked Node runtime so checks do not download one at runtime.
 `--no-sync` prevents the launch command from changing the environment before it
 is checked. The script uses the running Python interpreter and checks that
 environment, without creating another virtual environment or fixing files.
@@ -166,6 +166,17 @@ The entry point runs these checks and reports each result:
 
 - **Ruff lint:** basic import and Python errors using `E4`, `E7`, `E9`, and `F`.
 - **Ruff format check:** consistency with the configured Python formatting.
+- **Import contracts:** Import Linter checks the dependency boundaries declared
+  in `pyproject.toml`, including indirect dependencies and independent model/DGP
+  implementations. Architecture tests retain public-symbol, exact-cycle and
+  isolated import checks that the declarative contracts do not cover.
+- **Public interface types:** Pyright `basic` checks observation and simulation
+  contracts, model inputs/outputs and strategy interfaces. The configuration
+  excludes numerical fitting/training internals and Ledger's heterogeneous
+  records from this initial scope. Unstubbed third-party implementation code
+  is not used to infer types; DataFrame fields, units and time semantics remain
+  runtime contracts. Notebooks are not checked. For a targeted check, use
+  `uv run --locked --no-sync pyright path/to/changed_module.py`.
 - **pytest:** local behavioral tests, supporting existing `unittest.TestCase`
   tests and ordinary pytest test functions. Provider tests use fake or mocked
   clients rather than live data requests.

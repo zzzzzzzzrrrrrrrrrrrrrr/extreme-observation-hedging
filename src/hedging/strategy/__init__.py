@@ -1,5 +1,11 @@
 """Public signal decisions and account replay entry points."""
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .decision import hedge_instructions, revision_targets
+    from .replay import replay_shares, replay_returns
+
 __all__ = ["hedge_instructions", "revision_targets", "replay_shares", "replay_returns"]
 
 

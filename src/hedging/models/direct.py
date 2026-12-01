@@ -1,6 +1,8 @@
 """Direct beta-level ridge benchmarks weighted separately for each horizon."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -16,6 +18,9 @@ from ._fitting import (
 )
 from .contracts import Experiment, Forecasts, Signals, _NamedPrior, probability_vector
 
+if TYPE_CHECKING:
+    from .training import TrainingPopulation
+
 __all__ = ["fit_direct", "FittedDirect"]
 
 
@@ -28,7 +33,7 @@ class FittedDirect:
     regularization: float
     heads: dict
     base_priors: dict
-    target_prior: dict
+    target_prior: Mapping[str, float]
     target_prior_id: str
     admitted: dict
     feature_columns: tuple[str, ...] = field(kw_only=True)
@@ -68,7 +73,13 @@ class FittedDirect:
 
 
 def fit_direct(
-    population, *, predictors, regularization, model_id, target_prior, target_prior_id
+    population: "TrainingPopulation",
+    *,
+    predictors: Iterable[str],
+    regularization: float,
+    model_id: str,
+    target_prior: Mapping[str, float],
+    target_prior_id: str,
 ) -> FittedDirect:
     """Fit horizon-specific beta levels using mean target-weighted MSE plus L2."""
     predictors = tuple(predictors)
@@ -77,7 +88,9 @@ def fit_direct(
     )
     if not isinstance(target_prior_id, str) or not target_prior_id.strip():
         raise ValueError("Supply the target prior ID")
-    target = dict(zip(MECHANISMS, probability_vector(target_prior), strict=True))
+    target: dict[str, float] = dict(
+        zip(MECHANISMS, probability_vector(target_prior), strict=True)
+    )
     heads, priors, admitted = {}, {}, {}
     for horizon in (2, 3):
         ready, level = _horizon_labels(population, complete, horizon)

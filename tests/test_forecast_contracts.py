@@ -1,8 +1,10 @@
 """Independent component deliveries checked against the shared, hand-computed fixture."""
 
 from dataclasses import replace
+from copy import deepcopy
 import json
 from pathlib import Path
+import pickle
 
 import numpy as np
 import pandas as pd
@@ -18,6 +20,7 @@ from hedging.models.contracts import (
 )
 from hedging.models.probabilities import adjust_prior
 from hedging.domain import TradingCalendar
+from hedging.strategy import hedge_instructions, revision_targets
 
 
 @pytest.fixture
@@ -164,6 +167,31 @@ def test_hand_oracle_for_both_unclipped_forecast_routes(handoff):
         assert len(result.rows) == 4 and len(expected) == 2
         for record in expected:
             check_record(result.rows, record)
+    # A trusted local delivery can be saved and reloaded without rebinding it.
+    for result in (calibrated, probabilities, experts, direct, mixture):
+        restored = pickle.loads(pickle.dumps(result))
+        restored.verify()
+        assert restored.content_id == result.content_id
+
+    # A new delivery can share a fitted method without sharing its bound content.
+    rows = mixture.rows.copy()
+    rows.loc[rows.status.eq("available"), "beta_level"] = -1.0
+    provenance = deepcopy(mixture.provenance)
+    alternative = Forecasts(
+        mixture.signals, mixture.experiment, mixture.method_id, rows, provenance
+    )
+    assert alternative.method_id == mixture.method_id
+    assert alternative.content_id != mixture.content_id
+    assert replace(mixture).content_id == mixture.content_id
+    rows.loc[:, "beta_level"] = 99.0
+    provenance["target_prior"]["N"] = 0.99
+    alternative.verify()
+    assert alternative.provenance["target_prior"] == case["target_prior"]
+    assert (
+        alternative.rows.loc[alternative.rows.status.eq("available"), "beta_level"]
+        .eq(-1.0)
+        .all()
+    )
 
 
 def test_missing_expert_depends_on_its_named_adjusted_mass(handoff):
@@ -243,6 +271,68 @@ def test_combination_rejects_unadjusted_or_misattributed_components(handoff):
         replace(experts, rows=wrong_date)
     with pytest.raises(ValueError):
         replace(signals, rows=signals.rows.assign(future_beta_2=1.0))
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        "calibrated",
+        "adjusted",
+        "experts",
+        "forecast",
+        "provenance",
+        "nested_provenance",
+    ],
+)
+def test_published_prediction_edits_are_rejected_at_handoff(handoff, edited):
+    # These changes remain numerically/schema-valid: constructor revalidation
+    # alone cannot protect the already published model/calibration identity.
+    case, calibrated, experts = handoff
+    probabilities = adjusted(case, calibrated)
+    method = case["method_ids"]["combination"]
+    forecast = combine_forecasts(probabilities, experts, method_id=method)
+    consumers = []
+    if edited in {"calibrated", "adjusted"}:
+        record = calibrated if edited == "calibrated" else probabilities
+        record.rows.loc[record.rows.signal_session.eq(101), list("NOVB")] = [1, 0, 0, 0]
+        consumers.append(
+            (lambda: adjusted(case, calibrated))
+            if edited == "calibrated"
+            else (lambda: combine_forecasts(probabilities, experts, method_id=method))
+        )
+    elif edited == "experts":
+        experts.rows.loc[
+            experts.rows.signal_session.eq(101) & experts.rows.horizon.eq(2), "N"
+        ] = -1.0
+        consumers.append(
+            lambda: combine_forecasts(probabilities, experts, method_id=method)
+        )
+    else:
+        if edited == "forecast":
+            forecast.rows.loc[
+                forecast.rows.signal_session.eq(101) & forecast.rows.horizon.eq(2),
+                "beta_level",
+            ] = -1.0
+        elif edited == "provenance":
+            forecast.provenance["training_population_id"] = "other-training-windows"
+        else:
+            forecast.provenance["target_prior"]["N"] = 0.99
+        consumers.extend(
+            [
+                lambda: hedge_instructions(
+                    forecast,
+                    strategy_id="test",
+                    hedge_id="SPY",
+                    band=0.01,
+                    limits=(-2, 2),
+                ),
+                lambda: revision_targets(forecast, limits=(-2, 2)),
+                forecast.evaluation_rows,
+            ]
+        )
+    for consume in consumers:
+        with pytest.raises(ValueError, match="changed after"):
+            consume()
 
 
 def test_declared_feature_extensions_cannot_admit_truth_or_identity_metadata(handoff):

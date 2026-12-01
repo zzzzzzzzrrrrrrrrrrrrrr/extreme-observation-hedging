@@ -263,6 +263,12 @@ def test_temperature_population_prior_reweighting_and_optimum_against_hand_score
     )
     with pytest.raises(ValueError, match="schema"):
         fit.apply(replace(raw, signals=changed_schema))
+    # Still valid masses, but no longer the raw delivery whose source was bound.
+    raw.rows.loc[0, list(MECHANISMS)] = [1.0, 0.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match="changed after"):
+        fit.apply(raw)
+    with pytest.raises(ValueError, match="changed after"):
+        fit_temperature(population, [raw], alignment="class_reweight", **args)
 
 
 def test_signal_delivery_hides_metadata_and_calibration_uses_exact_scored_inputs(
