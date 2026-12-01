@@ -11,7 +11,7 @@ from hedging.simulation.calibration import (
     CalibrationSettings,
     calibrate_simulator,
 )
-from hedging.observations import PairSelection, TradingCalendar, prepare_observations
+from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.reference import ReferenceSettings, estimate_reference
 
 

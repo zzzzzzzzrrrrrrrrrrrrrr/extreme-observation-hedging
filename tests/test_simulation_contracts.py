@@ -5,7 +5,7 @@ from dataclasses import replace
 import pandas as pd
 import pytest
 
-from hedging.observations import PairSelection, TradingCalendar, prepare_observations
+from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.reference import (
     FEATURE_COLUMNS,
     FeatureSettings,

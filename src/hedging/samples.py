@@ -9,8 +9,8 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
-from .mechanisms import MECHANISMS
-from .observations import TradingCalendar
+from hedging.domain import MECHANISMS
+from hedging.domain import TradingCalendar
 from .simulation.contracts import GENERATION_FIELDS, MANIFEST_FIELDS, TRUTH_FIELDS
 
 __all__ = [

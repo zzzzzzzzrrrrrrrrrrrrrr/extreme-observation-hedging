@@ -54,7 +54,7 @@ test also records the evaluation DGP separately. Cross-DGP combinations
 require a distinct transfer hypothesis and validation under the
 [experiment protocol](research-design.md#experiments-across-generating-processes).
 Consumers join by the component identities and economic keys. Row order and column position carry no meaning. The shared state names
-are available from `hedging.mechanisms.MECHANISMS` without importing simulation.
+are available from `hedging.domain.MECHANISMS` without importing simulation.
 
 | Producer | Payload and interpretation |
 | --- | --- |
@@ -124,3 +124,100 @@ or simulated populations have separate statistical acceptance criteria.
 The [oracle check](../tests/test_model_handoff.py) exercises the M2 clock and
 public feature vocabulary and checks the fixture by exact decimal arithmetic.
 M3 component owners can compare their own outputs with the same stored values.
+
+## Run the M3 baseline
+
+Run the Python blocks in the [reference and simulation guide](reference-simulation.md) first. They create small synthetic families, causal features, an independent forecast clock and a frozen plan. The parameters and IDs below describe an engineering example. A formal experiment supplies its own versioned choices.
+
+```python
+from hedging.models import Experiment, Signals
+from hedging.models.training import prepare_population
+from hedging.models.classifier import fit_classifier
+from hedging.models.experts import fit_experts
+from hedging.models.direct import fit_direct
+from hedging.models.probabilities import fit_temperature, adjust_prior
+from hedging.models.combination import combine_forecasts
+
+experiment = Experiment("toy-M3", plan.plan_id, family.dgp_id, family.dgp_version,
+                        feature_spec, "toy-equal-base-weights")
+
+def population_for(role):
+    batches = []
+    for owner, generated in families.items():
+        if plan.family_splits[owner] != role:
+            continue
+        observable = generated.feature_artifact(observable_features, feature_spec_id=feature_spec)
+        batch = build_samples(observable, generated.truth, generated.history.calendar,
+                              plan=plan, path_ids=generated.path_manifest.series_id,
+                              feature_columns=FEATURE_COLUMNS, first_signal=window[0],
+                              last_signal=window[1], last_target=window[2])
+        batches.append(batch)
+    return prepare_population(batches, plan=plan, experiment=experiment,
+                              role=role, windows=window, weights=1.0)
+
+training = population_for("training")
+calibration = population_for("probability_calibration")
+predictors = ("beta_before", "market_excess")
+inputs = dict(predictors=predictors, regularization=0.2)
+target = {"N": 0.4, "O": 0.25, "V": 0.25, "B": 0.1}
+classifier = fit_classifier(training, model_id="toy-logit-v1", **inputs)
+experts = fit_experts(training, model_id="toy-experts-v1", **inputs)
+direct = fit_direct(training, model_id="toy-direct-v1", target_prior=target,
+                    target_prior_id="toy-prior", **inputs)
+calibrator = fit_temperature(calibration,
+                             [classifier.predict(s) for s in calibration.signals()],
+                             calibrator_id="toy-temperature", temperature_bounds=(0.25, 4.0),
+                             alignment="class_reweight")
+
+# The input below uses observation-only features on a date clock, with no labels.
+signals = Signals(real_features, observed.calendar, "toy-observation-source", feature_spec)
+raw = classifier.predict(signals)
+calibrated = calibrator.apply(raw)
+adjusted = adjust_prior(calibrated, target_prior=target, target_prior_id="toy-prior")
+mixture = combine_forecasts(adjusted, experts.predict(signals), method_id="toy-mixture")
+direct_forecast = direct.predict(signals)
+print(mixture.rows[["signal_session", "horizon", "target_session", "status", "beta_level"]].tail())
+```
+
+The fitters accept the explicitly declared common feature delivery and select a prespecified list of observable predictors. Use the same declared information set for primary comparisons. Each fit standardizes predictors on its own positively weighted training rows, keeps the scaler and estimates together, and uses an unpenalized intercept. The classifier minimizes weighted mean multinomial log loss with an L2 slope penalty. Each ridge head minimizes weighted mean squared error plus its specified slope penalty. A common rescaling of weights preserves the fitted values. A model ID versions the actual fit, predictor choices and transformation.
+
+Predictors must be complete on an admitted row. B also requires the prior reference beta to construct its correction and publish its level. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
+
+`FEATURE_COLUMNS` supplies the reference example's default schema. To add or
+replace causal features, supply the same ordered `feature_columns` tuple to
+`build_samples`, `prepare_population` and `Signals`, and assign a new
+`feature_spec_id`. Keep `beta_before` for the current correction-supervision
+protocol. Models select predictors from that declared schema and retain it with
+the fit and probability calibrator; source/clock checks, forbidden truth fields and exact schema checks
+remain active. Model-specific fitted transformations stay inside their owner.
+The synthetic notebook demonstrates a new lagged-market feature and a separately
+fitted Gaussian naive Bayes classifier through these public contracts.
+
+The model package accepts M2 batches from any DGP satisfying its public contract. `prepare_population` verifies planned path coverage, role, feature version and target clocks. It accepts a scalar base weight or a Series keyed by `(series_id, session)`. Its fingerprint binds features, targets, the input grid, weights and experiment. Each model records its own row eligibility within that population. Fitting checks this fingerprint again. Calibration retains per-window base and normalized effective weights, its measured priors, bounds, fitted temperature and identities. Choose `alignment="verify"` for a population already matching the classifier prior, or `"class_reweight"` for explicit within-class-preserving alignment. The first-stage classifier and calibrator need all four classes. The probability adjustment uses the measured calibrated source. An unsupported target or a zero normalizer has the behavior specified above.
+
+A simulated signal carries its producer stamps. A different evaluation DGP requires an explicit `Signals(..., transfer_id=...)` linked to a separately specified transfer study. Real inputs carry their observation version, feature specification and market clock. Model matrices admit the named observable columns alone. Fitted rows, probability rows and expert rows retain missing statuses for the expected economic keys. `Forecasts.rows` exposes the same nine delivery fields for the direct and combined methods. `Forecasts.provenance` identifies the components and population that produced the forecast.
+
+`hedging.strategy.hedge_instructions(forecasts, strategy_id=..., hedge_id=..., band=..., limits=...)` publishes an instruction for the next session from the two-session forecast. `revision_targets(forecasts, limits=...)` computes A's common-start target using the preceding signal's three-session forecast for the same date. Event selection, fills, actual positions and performance belong to the experiment and replay stages.
+
+
+### Hand off a reference or fitted forecast to replay
+
+A fitted forecast keeps its experiment and verified training population. For the
+historical reference, `hedging.models.reference.reference_forecasts` accepts a
+`ReferenceResult`, a separately supplied forecast calendar, a version of the
+source observations, a reference specification and method ID. It carries the
+signal-close updated beta over both horizons. Supply `signal_keys` for a
+planned subset after a longer initialization. The observation-only
+`ReferenceInputs` carries the pre-update beta for A and the post-update
+beta for prediction. Its forecast retains the reference rule and has no fitting
+experiment or training population. Both producers publish the same economic
+keys, level, status and clock.
+
+Pass either result directly to `hedging.strategy.hedge_instructions` or
+`revision_targets`. The fitted baselines now have independent modules
+`models.classifier`, `models.experts` and `models.direct` under `hedging`.
+A new owner can publish `Probabilities`, `ExpertLevels` or `Forecasts` through their stable
+contracts without importing another fitter. For held-out simulations,
+`TrainingPopulation.evaluation_targets(plan)` exports independently verified
+target rows for evaluation. Operational prediction continues to accept only
+observables. See the [synthetic notebook](../notebooks/synthetic-replay.ipynb).

@@ -3,9 +3,8 @@ import pandas as pd
 import pytest
 
 from hedging.real_data.ciz import ciz_return_status
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 from hedging.real_data import prepare_ciz_observations
-from hedging.real_data.panel import prepare_panel
 
 
 SPY = 84398
@@ -252,39 +251,11 @@ def test_rejects_contradictory_identity_and_session_data(inputs):
             prepare(malformed, factors)
 
 
-def test_pilot_view_retains_legacy_mode_without_certifying_its_intervals(inputs):
+def test_public_preparation_requires_return_interval_fields(inputs):
     daily, factors = inputs
-    unknown_exit = daily.permno.eq(101) & daily.dlycaldt.eq(DATES[3])
-    daily.loc[unknown_exit, "dlydelflg"] = None
-    pilot = prepare_panel(daily, factors, [101, 102], market_id=SPY).set_index(
-        ["permno", "date"]
-    )
-    assert pilot.index.is_unique and len(pilot) == 2 * len(DATES)
-    assert pd.isna(pilot.loc[(101, DATES[0]), "stock_excess"])
-    assert pd.isna(pilot.loc[(101, DATES[3]), "stock_excess"])
-    assert pilot.loc[(102, DATES[1]), "stock_excess"] == pytest.approx(0.049)
-    assert not pilot.loc[(102, DATES[1]), "can_trade"]
-    assert pilot.loc[(102, DATES[5]), "is_delisted"] and pd.isna(
-        pilot.loc[(102, DATES[5]), "stock_excess"]
-    )
-    complete = pd.concat(
-        [daily, pd.DataFrame([ciz_row(SPY, 3, 0.01)])], ignore_index=True
-    )
-    legacy = complete.drop(
-        columns=[
-            "dlyretdurflg",
-            "dlyretmissflg",
-            "dlyprevdt",
-            "conditionaltype",
-            "dlyprcflg",
-        ]
-    )
-    old = prepare_panel(legacy, factors, [101], market_id=SPY, legacy_cache=True)
-    assert old.loc[old["date"].eq(DATES[0]), "stock_excess"].item() == pytest.approx(
-        0.029
-    )
+    incomplete = daily.drop(columns=["dlyprevdt", "dlyretdurflg", "dlyretmissflg"])
     with pytest.raises((ValueError, KeyError), match="dlyprevdt"):
-        prepare(legacy, factors)
+        prepare(incomplete, factors)
 
 
 @pytest.mark.parametrize("field", ["rf", "dlyret", "dlyvol"])

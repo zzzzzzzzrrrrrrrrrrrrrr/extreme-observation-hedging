@@ -16,7 +16,7 @@ Here one synthetic stock and hedge stand in for that input.
 ```python
 import pandas as pd
 
-from hedging.observations import PairSelection, TradingCalendar, prepare_observations
+from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.reference import FEATURE_COLUMNS, FeatureSettings, ReferenceSettings
 from hedging.reference import build_features, estimate_reference
 
@@ -238,24 +238,3 @@ innovations and assigning generation identities faithfully. They cannot
 detect hidden reuse across independently assembled plans. Real inference
 takes only observable features and fitted artifacts. See the
 [model handoff](model-handoff.md).
-
-## Module path migration
-
-| Previously used path | Supported path |
-| --- | --- |
-| `finance_data` and its provider modules | `finance_data_access` with the same provider exports |
-| M2 flat `hedging.ciz`, `cohort_io`, `panel`, `universe` and `wrds_cohort`, or preliminary `hedging.preparation.*` paths | Same module names under `hedging.real_data`. The package exports the two common preparation functions and `CizPreparation` |
-| `python -m hedging.wrds_cohort` | `python -m hedging.real_data.wrds_cohort` with the same arguments |
-| M2 `hedging.calibration` | `hedging.simulation.calibration` for historical Gaussian calibration |
-| M2 Gaussian names under `hedging.simulation`, or preliminary `hedging.simulation.generation` | `hedging.simulation.gaussian`. Explicit package-level lookup of `SimulatedFamily`, `SimulationSettings` and `simulate_family` also works for M2 callers. |
-
-The distribution name and Gaussian generation IDs remain stable. Python
-pickle embeds the defining module. For trusted old provider, CIZ or
-calibration objects whose module moved, read them in an M2 environment and
-export their inputs and fields. See the [provider migration](data-access.md).
-Old Gaussian settings resolve through the compatibility names. Old family and
-supervision objects may deserialize with the fields saved in M2. They lack the
-new provenance needed for a verified delivery. Replay the trusted versioned
-inputs, rebuild the manifest and plan with the independent schedule, and align
-the batches again. The plan hash now includes DGP and innovation-group evidence.
-New Gaussian pickles name `hedging.simulation.gaussian`.

@@ -1,7 +1,7 @@
 # Preparing research observations
 
 The [research design](research-design.md#stocks-and-observable-data) defines
-the sample and returns. The [architecture](architecture.md#interface-contracts)
+the sample and returns. The [architecture](architecture.md#public-api-and-contracts)
 defines their consumers. The interfaces below accept in-memory fixtures and local data.
 
 ## Membership and acquisition
@@ -65,7 +65,7 @@ or the hedge has no row. The coverage notebook checks the extract's membership
 copy against the original saved draw.
 
 ```python
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 from hedging.real_data import load_study_observations
 from hedging.paths import data_root
 
@@ -92,7 +92,7 @@ days. In this fixture RF is 0.10 percentage points per session.
 ```python
 import pandas as pd
 
-from hedging.observations import TradingCalendar
+from hedging.domain import TradingCalendar
 from hedging.real_data import prepare_ciz_observations
 
 prev, fri, mon = "2014-01-02", "2014-01-03", "2014-01-06"
@@ -134,7 +134,7 @@ notice known before its payoff would require separate release times and
 additional source evidence. This interface accepts one vintage per record.
 
 Synthetic data enter through
-`hedging.observations.prepare_observations(calendar, series_ids, stock, market,
+`hedging.domain.prepare_observations(calendar, series_ids, stock, market,
 market_id=...)`. One history contains series sharing **one market-return
 realization**. The real adapter retains the source PERMNO in `history.market_id`.
 A synthetic history can carry its own market identity or remain unnamed. Create
@@ -163,7 +163,7 @@ can go through the same history interface as prepared CIZ returns.
 ```python
 import pandas as pd
 
-from hedging.observations import TradingCalendar, prepare_observations
+from hedging.domain import TradingCalendar, prepare_observations
 
 clock = TradingCalendar([1, 2], previous_session=0)
 stock = pd.DataFrame({
@@ -221,7 +221,7 @@ both single-session excess returns are observed in the requested vintage,
 including verified terminal returns.
 
 An application of the research protocol selects observations for a specific
-purpose with `hedging.observations.PairSelection`. Its four required keyword
+purpose with `hedging.domain.PairSelection`. Its four required keyword
 arguments, `stock_terminal`, `stock_unknown`, `market_terminal` and
 `market_unknown`, specify whether to include each state. A known continuing leg
 qualifies. Both legs must qualify and the pair must be available.

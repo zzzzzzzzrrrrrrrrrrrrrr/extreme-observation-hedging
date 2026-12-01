@@ -10,7 +10,7 @@ import pandas as pd
 
 from .ciz import ciz_can_trade, ciz_dates, ciz_numeric, ciz_return_status
 from .cohort_io import SPY_PERMNO, load_fixed_cohort, positive_permnos
-from hedging.observations import (
+from hedging.domain import (
     ObservationHistory,
     TradingCalendar,
     prepare_observations,
@@ -20,7 +20,6 @@ __all__ = [
     "CizPreparation",
     "load_study_observations",
     "prepare_ciz_observations",
-    "prepare_panel",
 ]
 
 
@@ -68,14 +67,14 @@ def _risk_free(factors, sessions, rf_unit):
     return pd.Series(rates.to_numpy(), index=dates)
 
 
-def _leg_rows(daily, factors, stocks, market, calendar, rf_unit, *, legacy_cache=False):
+def _leg_rows(daily, factors, stocks, market, calendar, rf_unit):
     sessions = calendar.sessions
     if not isinstance(sessions, pd.DatetimeIndex):
         raise ValueError("CIZ requires a calendar with date sessions.")
     rates = _risk_free(factors, sessions, rf_unit)
     ids = positive_permnos(daily["permno"], "Daily data")
     selected = ids.isin([*stocks, market])
-    fields = _DAILY_FIELDS if legacy_cache else _DAILY_FIELDS + _CIZ_FIELDS
+    fields = _DAILY_FIELDS + _CIZ_FIELDS
     missing = set(fields).difference(daily.columns)
     if missing:
         raise ValueError(f"Missing daily fields: {', '.join(sorted(missing))}.")
@@ -98,21 +97,12 @@ def _leg_rows(daily, factors, stocks, market, calendar, rf_unit, *, legacy_cache
         raise ValueError("Daily data contains a PERMNO with records after delisting.")
     rows["dlyret"] = ciz_numeric(rows["dlyret"], "dlyret").astype(float)
     returns = rows["dlyret"]
-    if legacy_cache:
-        # Pilot compatibility only. The legacy extract has no duration fields.
-        usable = (
-            np.isfinite(returns) & returns.ge(-1) & rows["dlydelflg"].isin(["Y", "N"])
-        )
-        total_return = returns.where(usable)
-    else:
-        previous = pd.Series(sessions, index=sessions).shift()
-        previous.iloc[0] = (
-            calendar.previous_session
-            if calendar.previous_session is not None
-            else pd.NaT
-        )
-        status = ciz_return_status(rows, previous)
-        total_return = returns.where(status.eq("observed"))
+    previous = pd.Series(sessions, index=sessions).shift()
+    previous.iloc[0] = (
+        calendar.previous_session if calendar.previous_session is not None else pd.NaT
+    )
+    status = ciz_return_status(rows, previous)
+    total_return = returns.where(status.eq("observed"))
 
     leg = pd.DataFrame(
         {
@@ -120,15 +110,14 @@ def _leg_rows(daily, factors, stocks, market, calendar, rf_unit, *, legacy_cache
             "session": rows["dlycaldt"],
             "total_return": total_return,
             "is_terminal": terminal,
-            "can_trade": ciz_can_trade(rows, legacy_cache=legacy_cache),
+            "can_trade": ciz_can_trade(rows),
         }
     )
     leg["excess_return"] = total_return - leg["session"].map(rates)
-    if not legacy_cache:
-        leg["status"] = status.mask(
-            total_return.notna() & leg["excess_return"].isna(), "missing"
-        )
-        leg["available_at"] = leg["session"]
+    leg["status"] = status.mask(
+        total_return.notna() & leg["excess_return"].isna(), "missing"
+    )
+    leg["available_at"] = leg["session"]
     return leg
 
 
@@ -291,46 +280,3 @@ def load_study_observations(
     if retained.eq(SPY_PERMNO).any():
         facts.loc[:, "market_can_trade"] = False
     return prepared
-
-
-def prepare_panel(daily, factors, stock_ids, *, market_id, legacy_cache=False):
-    """Build the older EW pilot view using decimal RF and its dated sessions.
-
-    CIZ mode verifies single-session duration even on terminal rows. The first
-    RF date has no independently supplied predecessor here. Use the common
-    adapter with a calendar predecessor to verify its interval. The older CSV
-    cache predates duration and trade-price fields and remains pilot-only.
-    """
-    stocks, market = _cohort(stock_ids, market_id)
-    stocks.sort()
-    calendar = TradingCalendar(ciz_dates(factors["date"]).sort_values())
-    legs = _leg_rows(
-        daily, factors, stocks, market, calendar, "decimal", legacy_cache=legacy_cache
-    )
-    # The historical EW input has no unknown-exit state. Preserve its original
-    # sample here; the common history keeps the independently verified payoff.
-    legs["excess_return"] = legs["excess_return"].where(legs["is_terminal"].notna())
-    market_rows = legs.loc[legs["series_id"].eq(market)].set_index("session")
-    if (
-        legacy_cache
-        and market_rows["excess_return"].reindex(calendar.sessions).isna().any()
-    ):
-        raise ValueError(
-            "The legacy pilot requires a usable SPY return on every session."
-        )
-    index = pd.MultiIndex.from_product(
-        [stocks, calendar.sessions], names=["permno", "date"]
-    )
-    stock_rows = legs.loc[legs["series_id"].ne(market)].set_index(
-        ["series_id", "session"]
-    )
-    panel = stock_rows[["excess_return", "can_trade", "is_terminal"]].reindex(index)
-    panel = panel.rename(
-        columns={"excess_return": "stock_excess", "is_terminal": "is_delisted"}
-    ).reset_index()
-    panel["market_excess"] = panel["date"].map(market_rows["excess_return"])
-    panel["can_trade"] = (
-        panel["can_trade"] & panel["date"].map(market_rows["can_trade"])
-    ).fillna(False)
-    panel["is_delisted"] = panel["is_delisted"].astype("boolean").fillna(False)
-    return panel

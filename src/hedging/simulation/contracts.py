@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from hedging.observations import ObservationHistory
+from hedging.domain import ObservationHistory
 
 __all__ = ["SimulationOutput", "GENERATION_FIELDS", "MANIFEST_FIELDS", "TRUTH_FIELDS"]
 

@@ -7,7 +7,7 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from hedging.observations import PairSelection
+from hedging.domain import PairSelection
 from hedging.reference import ReferenceResult, ReferenceSettings
 
 __all__ = [
