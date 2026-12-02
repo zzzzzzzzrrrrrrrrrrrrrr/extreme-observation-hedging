@@ -7,13 +7,15 @@ from numbers import Real
 import numpy as np
 import pandas as pd
 
-from hedging.reference import FEATURE_COLUMNS
+from hedging.domain import MECHANISMS
+from hedging.features import FEATURE_COLUMNS, validate_feature_columns
 from hedging.samples import SPLIT_NAMES, verify_sample_delivery
-from .contracts import (
+from .api import (
     Experiment,
+    Probabilities,
+    probability_vector,
     ReferenceInputs,
     Signals,
-    _feature_schema,
     observable_matrix,
 )
 
@@ -42,6 +44,28 @@ def _digest(role, experiment, features, targets, audit, weights, feature_columns
     return digest.hexdigest()
 
 
+def _window_weights(weights, keys):
+    if isinstance(weights, Real) and not isinstance(weights, (bool, np.bool_)):
+        values = np.full(len(keys), float(weights))
+    elif (
+        isinstance(weights, pd.Series)
+        and weights.index.names == keys.names
+        and weights.index.is_unique
+        and len(weights) == len(keys)
+        and keys.isin(weights.index).all()
+    ):
+        values = weights.reindex(keys).to_numpy(dtype=float, na_value=np.nan)
+    else:
+        raise ValueError(
+            "Supply a scalar or exactly one keyed weight per admitted signal"
+        )
+    if not np.isfinite(values).all() or (values < 0).any() or not (values > 0).any():
+        raise ValueError(
+            "Window weights must have finite nonnegative masses and positive total support"
+        )
+    return values
+
+
 @dataclass(frozen=True)
 class TrainingPopulation:
     """Prepared by prepare_population; keys and weights are aligned independently of row order."""
@@ -55,6 +79,177 @@ class TrainingPopulation:
     population_id: str
     _signals: tuple[Signals, ...]
     feature_columns: tuple[str, ...] = field(default=FEATURE_COLUMNS, kw_only=True)
+
+    def require_role(self, role):
+        """Verify the bound population and each window's authorized use."""
+        if self.role != role or not self.targets["split"].eq(role).fillna(False).all():
+            raise ValueError(f"This operation requires the {role} role")
+        self.verify()
+
+    def _admission_evidence(self, rows, plan, role, loss_weights=None):
+        """Match the actual loss windows to the frozen plan and their authorized weights."""
+        self.require_role(role)
+        keys = ["series_id", "session"]
+        identity = [
+            "generation_id",
+            "clock_id",
+            "family_id",
+            "mechanism",
+            "base_weight",
+        ]
+        if not rows.columns.is_unique or not {
+            *keys,
+            *identity,
+            "effective_weight",
+        } <= set(rows):
+            raise ValueError(
+                "Supply keyed admission rows with family, source, class and loss weights"
+            )
+        audit = self.audit.assign(
+            mechanism=self.targets.mechanism,
+            base_weight=self.weights,
+            labeled=self.targets.class_available,
+        ).set_index(keys, verify_integrity=True)
+        submitted = rows.set_index(keys, verify_integrity=True)
+        if submitted.empty or not submitted.index.isin(audit.index).all():
+            raise ValueError("Admitted windows must belong to the verified population")
+        expected = audit.loc[submitted.index]
+        if (
+            not expected.labeled.all()
+            or not submitted[identity].eq(expected[identity]).fillna(False).all().all()
+        ):
+            raise ValueError(
+                "Admission labels, families, source or base weights disagree with the population"
+            )
+        # Compare all paths, including families that supplied no usable windows.
+        paths = self.audit[
+            ["series_id", "family_id", "clock_id", "generation_id"]
+        ].drop_duplicates()
+        families, innovations = set(), set()
+        for sid, family, clock, generation in paths.itertuples(index=False, name=None):
+            path = plan.paths.get(sid)
+            if (
+                path is None
+                or (path.family_id, path.clock_id, path.generation_id)
+                != (family, clock, generation)
+                or (path.dgp_id, path.dgp_version)
+                != (self.experiment.dgp_id, self.experiment.dgp_version)
+                or plan.family_splits.get(family) != role
+            ):
+                raise ValueError(
+                    "Admitted family, generation or role differs from the frozen plan"
+                )
+            families.add(family)
+            innovations.add(path.innovation_group_id)
+        effective = submitted.effective_weight.to_numpy(dtype=float)
+        base = expected.base_weight.to_numpy(dtype=float)
+        if loss_weights is not None:
+            registered = pd.Series(
+                _window_weights(loss_weights, audit.index), index=audit.index
+            )
+            if (registered[audit.base_weight.eq(0)] > 0).any():
+                raise ValueError(
+                    "Training loss weights cannot admit a zero-base-weight window"
+                )
+            base = registered.loc[submitted.index].to_numpy()
+        if (
+            not np.isfinite(effective).all()
+            or (effective < 0).any()
+            or not np.array_equal(effective > 0, base > 0)
+        ):
+            raise ValueError(
+                "Effective loss weights must preserve the admitted positive support"
+            )
+        labels = expected.mechanism.to_numpy()
+        path_labels = submitted.index.get_level_values("series_id").map(
+            {sid: plan.paths[sid].mechanism for sid in paths.series_id}
+        )
+        if not np.array_equal(labels, path_labels):
+            raise ValueError("Admitted labels differ from the frozen path mechanisms")
+        # A common normalization preserves training loss weights. The calibration
+        # protocol also allows class-only reweighting within the admitted sample.
+        groups = (
+            [np.ones(len(labels), dtype=bool)]
+            if role == "training"
+            else [labels == s for s in MECHANISMS]
+        )
+        for group in groups:
+            use = group & (base > 0)
+            if not use.any():
+                raise ValueError("Every mechanism needs positive admitted support")
+            # Compare proportional weights without losing small positive windows
+            # when both weights would underflow after normalization by a maximum.
+            log_ratios = np.log(effective[use]) - np.log(base[use])
+            if not np.allclose(log_ratios, log_ratios[0], rtol=0, atol=1e-9):
+                raise ValueError(
+                    "Effective window weights differ from the authorized loss weights"
+                )
+        scaled = effective / effective.max()
+        mass = np.array([scaled[labels == s].sum() for s in MECHANISMS])
+        if (mass <= 0).any():
+            raise ValueError("Every mechanism needs positive admitted support")
+        return mass / mass.sum(), families, innovations
+
+    def verify_first_stage_admission(
+        self,
+        calibration,
+        *,
+        plan,
+        training_rows,
+        calibration_rows,
+        probabilities: Probabilities,
+        training_loss_weights: pd.Series | None = None,
+    ) -> None:
+        """Accept a fitted first-stage probability method using observed admission evidence.
+
+        Supply this training population, the independently prepared calibration
+        population and each method's actual per-window loss weights. The first
+        stage compares actual weights with the prespecified training loss weights
+        (population base weights by default) and within-class calibration alignment.
+        """
+        probabilities.verify()
+        if (
+            self.experiment != calibration.experiment
+            or self.experiment != probabilities.experiment
+            or self.feature_columns != calibration.feature_columns
+            or self.feature_columns != probabilities.signals.feature_columns
+            or plan.plan_id != self.experiment.plan_id
+            or self.population_id != probabilities.training_population_id
+            or (
+                probabilities.stage != "raw"
+                and calibration.population_id != probabilities.calibration_population_id
+            )
+        ):
+            raise ValueError(
+                "First-stage admission requires the same experiment, plan and fitted populations"
+            )
+        train, train_families, train_noise = self._admission_evidence(
+            training_rows, plan, "training", training_loss_weights
+        )
+        effective, cal_families, cal_noise = calibration._admission_evidence(
+            calibration_rows, plan, "probability_calibration"
+        )
+        if train_families & cal_families or train_noise & cal_noise:
+            raise ValueError(
+                "Training and calibration must have disjoint families and innovation groups"
+            )
+        if not np.allclose(
+            train, probability_vector(probabilities.training_prior), rtol=1e-9, atol=0
+        ):
+            raise ValueError(
+                "Declared training prior differs from actual admitted weights"
+            )
+        if not np.allclose(effective, train, rtol=1e-9, atol=0):
+            raise ValueError("Training and calibration effective priors differ")
+        if probabilities.calibration_effective_prior is not None and not np.allclose(
+            effective,
+            probability_vector(probabilities.calibration_effective_prior),
+            rtol=1e-9,
+            atol=0,
+        ):
+            raise ValueError(
+                "Declared calibration prior differs from actual admitted weights"
+            )
 
     def signals(self):
         """Independent observable inputs on their original source and clock."""
@@ -175,7 +370,7 @@ def prepare_population(
     Declare feature_columns for a different versioned feature set; beta_before
     remains the common anchor in the current supervision protocol.
     """
-    feature_columns = _feature_schema(feature_columns)
+    feature_columns = validate_feature_columns(feature_columns)
     if role not in SPLIT_NAMES or experiment.plan_id != plan.plan_id:
         raise ValueError("Role or frozen sample plan differs from the experiment")
     allowed = {
@@ -300,24 +495,7 @@ def prepare_population(
     y = pd.concat(targets, ignore_index=True)
     audit = pd.concat(audits, ignore_index=True)
     keys = pd.MultiIndex.from_frame(x[["series_id", "session"]])
-    if isinstance(weights, Real) and not isinstance(weights, (bool, np.bool_)):
-        values = np.full(len(x), float(weights))
-    elif (
-        isinstance(weights, pd.Series)
-        and weights.index.names == keys.names
-        and weights.index.is_unique
-        and len(weights) == len(keys)
-        and keys.isin(weights.index).all()
-    ):
-        values = weights.reindex(keys).to_numpy(dtype=float, na_value=np.nan)
-    else:
-        raise ValueError(
-            "Supply a scalar or exactly one keyed base weight per admitted signal"
-        )
-    if not np.isfinite(values).all() or (values < 0).any() or not (values > 0).any():
-        raise ValueError(
-            "Base weights must have finite nonnegative masses and positive total support"
-        )
+    values = _window_weights(weights, keys)
     weights = pd.Series(values, name="base_weight")
     digest = _digest(role, experiment, x, y, audit, weights, feature_columns)
     return TrainingPopulation(

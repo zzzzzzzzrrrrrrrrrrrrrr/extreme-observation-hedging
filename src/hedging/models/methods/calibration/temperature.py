@@ -1,4 +1,4 @@
-"""Temperature calibration on independent families and named label-shift adjustment."""
+"""Temperature calibration on independently held-out simulation families."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -8,25 +8,18 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import MECHANISMS
-from .contracts import (
-    Experiment,
-    Probabilities,
-    _feature_schema,
-    _NamedPrior,
+from hedging.features import validate_feature_columns
+from hedging.models.api import Experiment, Probabilities
+from hedging.models.api.probabilities import (
+    NamedPrior,
+    normalize_log_scores,
     probability_vector,
 )
 
 if TYPE_CHECKING:
-    from .training import TrainingPopulation
+    from hedging.models.training import TrainingPopulation
 
-__all__ = ["TemperatureCalibration", "fit_temperature", "adjust_prior"]
-
-
-def _tempered(log_scores, temperature):
-    # Input zeros are exact support boundaries; subtract each row maximum before division.
-    centered = (log_scores - log_scores.max(axis=1, keepdims=True)) / temperature
-    probs = np.exp(centered)
-    return probs / probs.sum(axis=1, keepdims=True)
+__all__ = ["TemperatureCalibration", "fit_temperature"]
 
 
 @dataclass(frozen=True)
@@ -47,7 +40,7 @@ class TemperatureCalibration:
 
     def __post_init__(self):
         object.__setattr__(
-            self, "feature_columns", _feature_schema(self.feature_columns)
+            self, "feature_columns", validate_feature_columns(self.feature_columns)
         )
         for name in ("training_prior", "base_prior", "calibration_effective_prior"):
             prior = dict(getattr(self, name))
@@ -55,7 +48,7 @@ class TemperatureCalibration:
                 raise ValueError(
                     "An accepted calibration needs positive support in every class"
                 )
-            object.__setattr__(self, name, _NamedPrior(prior))
+            object.__setattr__(self, name, NamedPrior(prior))
         if not np.allclose(
             probability_vector(self.training_prior),
             probability_vector(self.calibration_effective_prior),
@@ -88,7 +81,9 @@ class TemperatureCalibration:
         with np.errstate(divide="ignore"):
             logs = np.log(rows.loc[ok, list(MECHANISMS)].to_numpy(dtype=float))
         if ok.any():
-            rows.loc[ok, list(MECHANISMS)] = _tempered(logs, self.temperature)
+            rows.loc[ok, list(MECHANISMS)] = normalize_log_scores(
+                logs, self.temperature
+            )
         return replace(
             raw,
             rows=rows,
@@ -103,6 +98,10 @@ def fit_temperature(
     population: "TrainingPopulation",
     raw_batches: Iterable[Probabilities],
     *,
+    training: "TrainingPopulation",
+    training_rows: pd.DataFrame,
+    training_loss_weights: pd.Series | None = None,
+    plan,
     calibrator_id: str,
     temperature_bounds: Iterable[float],
     alignment: str,
@@ -218,6 +217,14 @@ def fit_temperature(
     if (effective <= 0).any() or not np.allclose(train, effective, rtol=1e-9, atol=0):
         raise ValueError("Training and calibration effective priors differ")
     admitted["effective_weight"] = weights
+    training.verify_first_stage_admission(
+        population,
+        plan=plan,
+        training_rows=training_rows,
+        calibration_rows=admitted,
+        probabilities=first,
+        training_loss_weights=training_loss_weights,
+    )
     probs = scores.loc[eligible, list(MECHANISMS)].to_numpy(dtype=float)
     with np.errstate(divide="ignore"):
         logs = np.log(probs)
@@ -250,44 +257,4 @@ def fit_temperature(
         (lo, hi),
         alignment,
         feature_columns=population.feature_columns,
-    )
-
-
-def adjust_prior(
-    calibrated: Probabilities,
-    *,
-    target_prior: Mapping[str, float],
-    target_prior_id: str,
-) -> Probabilities:
-    """Apply label shift using the calibrated population's measured class mass."""
-    if calibrated.stage != "calibrated":
-        raise ValueError("Prior adjustment requires calibrated probabilities")
-    calibrated.verify()
-    assert calibrated.calibration_effective_prior is not None
-    source = probability_vector(calibrated.calibration_effective_prior)
-    target = probability_vector(target_prior)
-    if ((target > 0) & (source == 0)).any():
-        raise ValueError("Positive target mass outside calibration source support")
-    rows = calibrated.rows.copy()
-    ok = rows.status.eq("available")
-    p = rows.loc[ok, list(MECHANISMS)].to_numpy(dtype=float)
-    # Work in log space even for very small positive source masses.
-    supported = (target > 0) & (source > 0)
-    log_ratio = np.full(len(source), -np.inf)
-    log_ratio[supported] = np.log(target[supported]) - np.log(source[supported])
-    with np.errstate(divide="ignore"):
-        weighted = np.log(p) + log_ratio
-    positive = np.isfinite(weighted).any(axis=1)
-    adjusted = np.full_like(p, np.nan)
-    if positive.any():
-        adjusted[positive] = _tempered(weighted[positive], 1.0)
-    rows.loc[ok, list(MECHANISMS)] = adjusted
-    rows.loc[rows.index[ok][~positive], "status"] = "zero_adjusted_mass"
-    return replace(
-        calibrated,
-        rows=rows,
-        stage="target_adjusted",
-        target_prior=dict(target_prior),
-        target_prior_id=target_prior_id,
-        prior_rule_id="label-shift-v1",
     )

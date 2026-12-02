@@ -12,19 +12,18 @@ import pytest
 
 from hedging.models import Experiment, Signals
 from hedging.models.combination import combine_forecasts
-from hedging.models.contracts import (
+from hedging.models.api import (
     ExpertLevels,
     Forecasts,
     Probabilities,
     forecast_grid,
 )
-from hedging.models.probabilities import adjust_prior
+from hedging.models.prior_adjustment import adjust_prior
 from hedging.domain import TradingCalendar
 from hedging.strategy import hedge_instructions, revision_targets
 
 
-@pytest.fixture
-def handoff():
+def build_handoff():
     fixture = Path(__file__).parent / "fixtures" / "model-handoff.json"
     case = json.loads(fixture.read_text(encoding="utf-8"))
     series = case["series_id"]
@@ -91,6 +90,11 @@ def handoff():
         training_population_id=calibrated.training_population_id,
     )
     return case, calibrated, experts
+
+
+@pytest.fixture
+def handoff():
+    return build_handoff()
 
 
 def adjusted(case, calibrated):

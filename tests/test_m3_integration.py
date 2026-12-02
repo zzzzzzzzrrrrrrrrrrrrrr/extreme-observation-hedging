@@ -11,16 +11,17 @@ import pytest
 
 from hedging.models import Experiment, Signals
 from hedging.models.combination import combine_forecasts
-from hedging.models.contracts import Probabilities
-from hedging.models.classifier import fit_classifier
-from hedging.models.classifiers import GaussianNaiveBayes, LogisticClassifier
-from hedging.models.regressors import RidgeRegressor
-from hedging.models.direct import fit_direct
-from hedging.models.experts import fit_experts
-from hedging.models.probabilities import adjust_prior, fit_temperature
+from hedging.models.api import Probabilities
+from hedging.models.methods.state import fit_classifier
+from hedging.models.methods.state import GaussianNaiveBayes, LogisticClassifier
+from hedging.models.methods.regressors.ridge import RidgeRegressor
+from hedging.models.methods.direct_beta import fit_direct
+from hedging.models.methods.conditional_beta import fit_experts
+from hedging.models.prior_adjustment import adjust_prior
+from hedging.models.methods.calibration import fit_temperature
 from hedging.models.training import prepare_population
 from hedging.domain import MECHANISMS
-from hedging.reference import FEATURE_COLUMNS
+from hedging.features import FEATURE_COLUMNS
 from hedging.samples import build_samples
 
 
@@ -101,6 +102,9 @@ def test_independent_family_chain_then_infer_using_only_real_format_observations
     temperature = fit_temperature(
         calibration,
         scored,
+        training=train,
+        training_rows=classifier.admitted,
+        plan=scope["plan"],
         calibrator_id="toy-T",
         temperature_bounds=(0.25, 4.0),
         alignment="class_reweight",
@@ -178,6 +182,9 @@ def test_independent_family_chain_then_infer_using_only_real_format_observations
         fit_temperature(
             train,
             scored,
+            training=train,
+            training_rows=classifier.admitted,
+            plan=scope["plan"],
             calibrator_id="wrong",
             temperature_bounds=(0.1, 4.0),
             alignment="verify",
@@ -228,15 +235,36 @@ def test_temperature_population_prior_reweighting_and_optimum_against_hand_score
     favoured = (labels + rank.mod(4).eq(0).to_numpy()) % 4
     for index, state in enumerate(MECHANISMS):
         raw_rows[state] = np.where(favoured == index, 0.6, 0.4 / 3)
+
+    def training_evidence(prior):
+        batch = batches["training"]
+        keys = ["series_id", "session"]
+        weights = batch.targets.set_index(keys).mechanism.map(prior)
+        training = prepare_population(
+            [batch],
+            plan=scope["plan"],
+            experiment=population.experiment,
+            role="training",
+            windows=scope["window"],
+            weights=weights,
+        )
+        evidence = training.audit.assign(
+            mechanism=training.targets.mechanism,
+            base_weight=training.weights,
+            effective_weight=training.weights,
+        )
+        return dict(training=training, training_rows=evidence, plan=scope["plan"])
+
+    evidence = training_evidence(train)
     raw = Probabilities(
         signal,
         population.experiment,
         "known-score",
         raw_rows,
         train,
-        training_population_id="other-training-families",
+        training_population_id=evidence["training"].population_id,
     )
-    args = dict(calibrator_id="known", temperature_bounds=(0.25, 4.0))
+    args = dict(calibrator_id="known", temperature_bounds=(0.25, 4.0), **evidence)
     with pytest.raises(ValueError, match="priors differ"):
         fit_temperature(population, [raw], alignment="verify", **args)
     fit = fit_temperature(population, [raw], alignment="class_reweight", **args)
@@ -259,11 +287,18 @@ def test_temperature_population_prior_reweighting_and_optimum_against_hand_score
         weights=1e-312,
     )
     rare_train = {"N": 1e-15, "O": 0.4, "V": 0.3, "B": 0.3 - 1e-15}
+    rare_evidence = training_evidence(rare_train)
     rare_fit = fit_temperature(
         tiny,
-        [replace(raw, training_prior=rare_train)],
+        [
+            replace(
+                raw,
+                training_prior=rare_train,
+                training_population_id=rare_evidence["training"].population_id,
+            )
+        ],
         alignment="class_reweight",
-        **args,
+        **(args | rare_evidence),
     )
     assert rare_fit.calibration_effective_prior["N"] == pytest.approx(
         1e-15, rel=1e-8, abs=0
@@ -285,10 +320,91 @@ def test_temperature_population_prior_reweighting_and_optimum_against_hand_score
         fit_temperature(population, [raw], alignment="class_reweight", **args)
 
 
+def test_first_stage_admission_uses_keyed_loss_windows_and_frozen_families(example):
+    scope, populations, batches = example
+    plan = scope["plan"]
+    cal = populations["probability_calibration"]
+    supplied = batches["training"].targets.set_index(["series_id", "session"])
+    # Different weights *within* every state. Swapping two such weights
+    # preserves class totals, sample identity and every declared prior.
+    weights = supplied.groupby("mechanism").cumcount().astype(float) + 1
+    train = prepare_population(
+        [batches["training"]],
+        plan=plan,
+        experiment=cal.experiment,
+        role="training",
+        windows=scope["window"],
+        weights=weights,
+    )
+    model = fit_classifier(
+        train,
+        algorithm=LogisticClassifier(0.5),
+        predictors=("market_excess",),
+        model_id="weighted",
+    )
+    raw = model.predict(cal.signals()[0])
+    fit = fit_temperature(
+        cal,
+        [raw],
+        plan=plan,
+        training=train,
+        training_rows=model.admitted,
+        calibrator_id="T",
+        temperature_bounds=(0.25, 4),
+        alignment="class_reweight",
+    )
+    calibrated = fit.apply(raw)
+
+    def verify(
+        training_rows=model.admitted, cal_rows=fit.admitted, delivery=calibrated
+    ):
+        train.verify_first_stage_admission(
+            cal,
+            plan=plan,
+            training_rows=training_rows,
+            calibration_rows=cal_rows,
+            probabilities=delivery,
+        )
+
+    verify(training_rows=model.admitted.iloc[::-1], cal_rows=fit.admitted.iloc[::-1])
+    swapped = model.admitted.copy()
+    same_class = swapped.index[swapped.mechanism.eq("N")][:2]
+    values = swapped.loc[same_class, "effective_weight"].to_numpy(copy=True)
+    assert values[0] != values[1]
+    swapped.loc[same_class, "effective_weight"] = values[::-1]
+    with pytest.raises(ValueError, match="window weights"):
+        verify(training_rows=swapped)
+    # A separately prescribed candidate loss can legitimately use these weights.
+    registered = weights.copy()
+    registered.loc[pd.MultiIndex.from_frame(swapped[["series_id", "session"]])] = (
+        swapped.effective_weight.to_numpy()
+    )
+    train.verify_first_stage_admission(
+        cal,
+        plan=plan,
+        training_rows=swapped,
+        calibration_rows=fit.admitted,
+        probabilities=calibrated,
+        training_loss_weights=registered.iloc[::-1],
+    )
+    with pytest.raises(ValueError, match="family|families"):
+        verify(cal_rows=fit.admitted.assign(family_id=model.admitted.family_id.iloc[0]))
+    missing = fit.admitted.copy()
+    missing["family_id"] = missing.family_id.astype("string")
+    missing.loc[missing.index[0], "family_id"] = pd.NA
+    with pytest.raises(ValueError, match="families"):
+        verify(cal_rows=missing)
+    with pytest.raises(ValueError, match="keys|population|index"):
+        verify(cal_rows=pd.concat([fit.admitted, fit.admitted.iloc[[0]]]))
+    other_prior = {"N": 0.7, "O": 0.1, "V": 0.1, "B": 0.1}
+    with pytest.raises(ValueError, match="prior"):
+        verify(delivery=replace(calibrated, calibration_effective_prior=other_prior))
+
+
 def test_signal_delivery_hides_metadata_and_calibration_uses_exact_scored_inputs(
     example,
 ):
-    _, pops, _ = example
+    scope, pops, _ = example
     pop = pops["probability_calibration"]
     (s,) = pop.signals()
     incoming = s.rows.copy()
@@ -308,6 +424,9 @@ def test_signal_delivery_hides_metadata_and_calibration_uses_exact_scored_inputs
         fit_temperature(
             pop,
             [raw],
+            training=pops["training"],
+            training_rows=fitted.admitted,
+            plan=scope["plan"],
             calibrator_id="T",
             temperature_bounds=(0.5, 2),
             alignment="class_reweight",
@@ -347,7 +466,14 @@ def test_calibration_is_invariant_to_disjoint_delivery_shards(example):
         algorithm=LogisticClassifier(0.4),
         model_id="shard-A",
     )
-    spec = dict(calibrator_id="T", temperature_bounds=(0.3, 3.0), alignment="verify")
+    spec = dict(
+        training=pops["training"],
+        training_rows=a.admitted,
+        plan=scope["plan"],
+        calibrator_id="T",
+        temperature_bounds=(0.3, 3.0),
+        alignment="verify",
+    )
     single = fit_temperature(full, [a.predict(full.signals()[0])], **spec)
     independent_batches = [a.predict(s) for s in reversed(split.signals())]
     multi = fit_temperature(split, independent_batches, **spec)
@@ -356,7 +482,7 @@ def test_calibration_is_invariant_to_disjoint_delivery_shards(example):
 
 
 def test_calibration_only_publishes_named_mass_on_its_declared_support(example):
-    _, pops, _ = example
+    scope, pops, _ = example
     pop = pops["probability_calibration"]
     model = fit_classifier(
         pops["training"],
@@ -366,7 +492,14 @@ def test_calibration_only_publishes_named_mass_on_its_declared_support(example):
     )
     raw = model.predict(pop.signals()[0])
     fit = fit_temperature(
-        pop, [raw], calibrator_id="T", temperature_bounds=(0.25, 3), alignment="verify"
+        pop,
+        [raw],
+        training=pops["training"],
+        training_rows=model.admitted,
+        plan=scope["plan"],
+        calibrator_id="T",
+        temperature_bounds=(0.25, 3),
+        alignment="verify",
     )
     calibrated = fit.apply(raw)
     adjusted = adjust_prior(
@@ -387,7 +520,7 @@ def test_calibration_only_publishes_named_mass_on_its_declared_support(example):
 
 def test_decision_uses_correct_clock_and_constrains_only_at_economic_boundary():
     from hedging.strategy import hedge_instructions, revision_targets
-    from hedging.models.contracts import Forecasts, forecast_grid
+    from hedging.models.api import Forecasts, forecast_grid
     from hedging.domain import TradingCalendar
 
     # At 101 the pre- and post-signal forecasts are 4 and 3 for target 107.

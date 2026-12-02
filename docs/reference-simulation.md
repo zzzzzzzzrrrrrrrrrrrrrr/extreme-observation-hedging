@@ -17,8 +17,11 @@ Here one synthetic stock and hedge stand in for that input.
 import pandas as pd
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import FEATURE_COLUMNS, FeatureSettings, ReferenceSettings
-from hedging.reference import build_features, estimate_reference
+from hedging.features import FEATURE_COLUMNS
+from hedging.features.methods.causal import FeatureSettings
+from hedging.reference.methods.ew import ReferenceSettings
+from hedging.features.methods.causal import build_features
+from hedging.reference.methods.ew import estimate_reference
 
 days = pd.bdate_range("2013-01-22", "2013-02-01")
 clock = TradingCalendar(days, previous_session="2013-01-18")
@@ -64,7 +67,7 @@ transforms and missing-feature choices belong to the fitting protocol.
 ## 2. Calibrate the Gaussian baseline from development
 
 ```python
-from hedging.simulation.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
+from hedging.simulation.methods.gaussian.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
 
 period = CalibrationPeriod(initialization_start=days[0], residual_history_start=days[4],
                            development_start=days[4], development_end=days[-2])
@@ -98,7 +101,7 @@ no market return from the next session.
 ## 3. Generate a family and reuse the observable path
 
 ```python
-from hedging.simulation.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.methods.gaussian import SimulationSettings, simulate_family
 from hedging.samples import SamplePlan, assign_family_splits, build_samples, verify_sample_delivery
 
 roles = assign_family_splits(
@@ -155,7 +158,11 @@ those settings identify configurations even if realized paths happen to coincide
 Primitive innovation groups remain paired across compatible variants.
 
 `ReferenceResult.specification` records method identity and scalar parameters;
-EW settings belong to the candidate estimator, not the calibration contract.
+The reference delivery limits access to its declared observation window and
+checks its stock/session keys. Consumers select their required columns. For
+example, the default causal feature method uses `beta_se_before`; the historical
+forecast consumes the before/after levels alone. EW settings and readiness
+diagnostics belong to the candidate estimator.
 
 ## 4. Align targets for a model owner
 
@@ -191,7 +198,7 @@ common sample protocol when comparing models on the same task.
 A producer can construct `hedging.simulation.SimulationOutput` from its
 observable history, separate truth and a manifest derived from the requested
 paths and schedule. The public field names are in
-`hedging.simulation.contracts`. Declare the opaque path key, family, fixed
+`hedging.simulation.api.contracts`. Declare the opaque path key, family, fixed
 N/O/V/B mechanism, first session, first eligible signal session, last session
 and full clock identity for each path. Choose public keys and their order
 independently of the label. Truth supplies a row for every session of each
@@ -256,7 +263,7 @@ Published simulation outputs and supervised samples expose `verify()` and
 `feature_artifact` verifies its parent; the aligner checks delivered feature,
 truth and reference frames, and model admission verifies completed samples.
 For a legitimate subset, call `verify_simulation_frame(frame)` from
-`hedging.simulation.contracts` **before** selecting rows/columns; the returned
+`hedging.simulation.api.contracts` **before** selecting rows/columns; the returned
 view retains provenance without incorrectly inheriting the full frame's seal.
 Raw, explicitly supplied frames remain producer-owned inputs; their provenance
 strings alone do not authenticate values. Revised deliveries are constructed

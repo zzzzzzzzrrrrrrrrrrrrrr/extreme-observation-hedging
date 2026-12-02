@@ -16,27 +16,20 @@ src/
   hedging/
     domain/                observations, market clock and mechanism identities
     real_data/             CIZ adaptation, fixed cohort and study preparation
-    reference.py           sequential reference estimates and causal features
-    simulation/
-      contracts.py         SimulationOutput delivery boundary
-      calibration.py       development-only baseline DGP calibration
-      monte_carlo.py       common family requests and generator invocation
-      gaussian.py          paired baseline law and scenario composition
-      innovations.py       innovation sampler contract and normal baseline
-      mechanisms.py        independently composable N/O/V/B dynamics
-    samples.py             path lives, frozen family splits and supervision
+    reference/api.py       reference result and method specification
+    reference/methods/     EW estimation and its shared EW arithmetic
+    features/api.py        ordered observable schema and example defaults
+    features/methods/      candidate causal feature producers
+    simulation/api/        SimulationOutput, FamilyRequest and run_monte_carlo
+    simulation/methods/    concrete generating laws; Gaussian owns its calibration
+    samples.py             frozen family roles, path lives and aligned supervision
     models/
-      contracts.py         observable inputs and prediction records
-      training.py          verified training populations and weights
-      classifier.py        common classification admission and lifecycle
-      experts.py           named state/horizon correction heads
-      direct.py            horizon-specific level heads and weights
-      classifiers/         independent classification algorithms
-      regressors/          reusable regression algorithms
-      _fitting.py          shared admission helpers; optional baseline scaling
-      probabilities.py     calibration and prior adjustment
-      combination.py       probability-weighted beta levels
-      reference.py         historical reference forecast adapter
+      api/                 inputs, named probabilities, conditional levels, forecasts
+      training.py          verified role populations and first-stage admission
+      prior_adjustment.py  label shift using measured calibration priors
+      combination.py       named probability-weighted beta levels
+      methods/             state, conditional/direct beta, calibration, reference
+                           forecasts and reusable regression algorithms
     strategy/
       accounting.py        economic facts, policy and state snapshots
       decision.py          targets and dated instructions
@@ -64,10 +57,13 @@ count does not define a subsystem boundary.
 | `finance_data_access.DataAccess` and adapters | Explicit provider requests and client lifecycle | Cohort selection or research cleaning |
 | `hedging.domain`: `TradingCalendar`, `ObservationHistory`, `PairSelection`, `prepare_observations`, `MECHANISMS` | Observation facts, information availability, clock and N/O/V/B names | Estimator readiness or trading decisions |
 | `hedging.real_data`: `prepare_ciz_observations`, `load_study_observations`; public cohort modules | Provider flag interpretation, identity checks, session preparation and fixed-cohort verification | Reference estimation or simulation |
-| `hedging.reference` | Algorithm-neutral reference results/specification; candidate sequential estimation and causal features | Truth, model fitting or execution |
-| `hedging.simulation`: `SimulationOutput`, `run_monte_carlo`; concrete DGP modules | Common family delivery; each DGP composes its law, innovations and state mechanisms | Feature definitions or model selection |
+| `hedging.reference` | Reference result, estimator specification and permitted observation window | Feature schema or simulation truth |
+| `hedging.features` | Ordered observable feature declaration and default example vocabulary | Fitted model transformations or supervision |
+| `hedging.simulation` | `FamilyRequest`, `FamilyGenerator`, `SimulationOutput` and the `run_monte_carlo` entry point | A particular generating law |
+| `hedging.simulation.methods.gaussian` | Gaussian calibration, innovations and state mechanisms | The shared generator contract |
 | `hedging.samples` | Frozen family roles, expected sample schedule, target alignment and delivery completeness | Fitting, model transforms or real inference |
-| `hedging.models`: `Experiment`, `Signals`, `ReferenceInputs`, `Probabilities`, `ExpertLevels`, `Forecasts`; public fit/calibration functions | Prediction contracts and algorithm-specific parameters/transforms; independent A, B and direct fits | Portfolio constraints or account state |
+| `hedging.models` | `Experiment`, `Signals`, `ReferenceInputs`, `Probabilities`, `ExpertLevels` and `Forecasts` | Estimator parameters, transforms or fitted state |
+| Subpackages of `hedging.models.methods` | Concrete state, conditional-beta, direct, reference and calibration methods and their fitted state | Shared prediction formats or training admission |
 | `hedging.strategy`: `revision_targets`, `hedge_instructions`, `replay_shares`, `replay_returns`; public accounting/execution/ledger modules | Targets, execution and accounting, each with a distinct owner | Re-estimating forecasts or selecting experiment settings |
 | `hedging.evaluation` | Independent expected keys, coverage, losses, paired summaries and uncertainty | Selecting samples from performance or running models |
 | Notebook | Explicit configuration, calls, artifact retention, comparisons and plots | Duplicated shared accounting or statistical algorithms |
@@ -140,7 +136,7 @@ Python imports point from a consumer to the public contracts it needs:
   Simulation contracts use domain. A DGP uses its own helpers/calibration;
   calibration may consume public reference results.
 - Samples use domain and simulation contracts. Model contracts use domain and
-  the supplied reference feature vocabulary; training assembly may use samples.
+  the declared observable schema from `hedging.features`. Training assembly uses samples.
   Inference cannot import truth, generators or training assembly.
 - Role lifecycles use prediction/algorithm contracts and fitting helpers, never
   concrete algorithms. Algorithm owners are independent, including siblings in
@@ -187,22 +183,21 @@ changes P&L.
 
 ## Extension Points
 
-For the same research role, replacement changes only implementation-owned code
-and construction/configuration bindings. Common lifecycle callers and unrelated
-consumers stay unchanged; they must not branch on concrete algorithm types or
-access estimator internals. Classification algorithms own `fit`/named prediction;
-regression algorithms own `fit`/numeric prediction. A role retains admission,
-weights, availability and public artifact production. For example:
+A notebook may supply its own family generator to `run_monte_carlo`, publish
+either `Probabilities` or `ExpertLevels` for `combine_forecasts`, or send a
+complete `Forecasts` directly to decisions. Public domain packages and their
+downstream consumers can execute in a process with candidate methods blocked.
+Select a supplied estimator or generator explicitly from its `methods` package.
+Algorithms own fitted transformations and settings. Training, priors and
+simulation provenance must agree with the experiment being run.
 
-```python
-fitted = fit_classifier(population, algorithm=chosen_algorithm,
-                        predictors=predictors, model_id=model_id)
-raw = fitted.predict(signals)  # Same caller for every classifier algorithm.
-outputs = run_monte_carlo(chosen_generator, requests)
-```
-
-Experts can bind regressors by named state/horizon; direct heads by horizon.
-Preprocessing belongs to each algorithm, not a compulsory shared pipeline.
+Each reference consumer requires its own observable columns. The default
+features consume a prior beta standard error; a carry-forward forecast only
+needs the two beta levels and their keys. Candidate readiness diagnostics
+remain available to experiments that use them. Fit acceptance uses the
+verified training and calibration populations, their actual loss windows
+and weights, the frozen family roles and shared-innovation groups. The
+[model handoff](model-handoff.md) specifies the calls and units.
 
 A causal feature producer accepts observable history/reference outputs, declares
 its columns and version, and feeds the same sample/Signals boundary. Demonstrate

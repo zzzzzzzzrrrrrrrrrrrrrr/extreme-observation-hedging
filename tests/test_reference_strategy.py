@@ -5,9 +5,10 @@ import pandas as pd
 import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.models.contracts import Experiment, Forecasts, Signals, forecast_grid
-from hedging.models.reference import reference_forecasts
-from hedging.reference import FEATURE_COLUMNS, ReferenceSettings, estimate_reference
+from hedging.models.api import Experiment, Forecasts, Signals, forecast_grid
+from hedging.models.methods.reference_forecast import reference_forecasts
+from hedging.features import FEATURE_COLUMNS
+from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 from hedging.strategy.decision import hedge_instructions, revision_targets
 
 

@@ -12,7 +12,8 @@ import pandas as pd
 from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar
 from hedging.domain.artifacts import content_digest
-from .simulation.contracts import (
+from hedging.features import validate_feature_columns
+from hedging.simulation.api.contracts import (
     GENERATION_FIELDS,
     MANIFEST_FIELDS,
     TRUTH_FIELDS,
@@ -290,52 +291,8 @@ def build_samples(
     spec = features.attrs.get("feature_spec_id")
     if not isinstance(spec, str) or not spec.strip():
         raise ValueError("Missing feature specification on the feature artifact")
-    names = list(feature_columns)
-    # Truth artifacts can be projected to fewer columns before alignment.
-    # Their canonical diagnostic fields stay reserved even after projection.
-    forbidden = set(truth.columns) | {
-        *_KEYS,
-        "feature_spec_id",
-        "seed",
-        "base_beta",
-        "base_residual_scale",
-        "market_sd",
-        "calibration_id",
-        "calibration_source_id",
-        "source_series_id",
-        "source_session",
-        *GENERATION_FIELDS,
-        "innovation_group_id",
-        "experiment_id",
-        "plan_id",
-        "clock_id",
-        "source_id",
-        "artifact_id",
-        "first_session",
-        "first_signal_session",
-        "last_session",
-        "class_available",
-        "reference_available",
-        "split",
-        "shock_start",
-        "additive_shock",
-        "residual_multiplier",
-        "beta_jump",
-        "is_warmup",
-    }
-    if (
-        not names
-        or not all(isinstance(name, str) and name.strip() for name in names)
-        or len(set(names)) != len(names)
-        or forbidden.intersection(names)
-        or any(
-            name.startswith(("future_beta_", "target_", "beta_available_"))
-            for name in names
-        )
-    ):
-        raise ValueError(
-            "Declare unique observable feature columns; keep truth and sample metadata separate"
-        )
+    # A projected truth table may also carry generator-specific supervision fields.
+    names = validate_feature_columns(tuple(feature_columns), reserved=truth.columns)
     signal_columns = [*_KEYS, *names]
     if not features.columns.is_unique or set(features.columns) != set(signal_columns):
         raise ValueError("Expected only signal keys and the common feature columns")

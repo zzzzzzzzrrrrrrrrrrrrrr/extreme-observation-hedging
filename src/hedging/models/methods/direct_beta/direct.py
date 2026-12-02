@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hedging.domain import MECHANISMS
-from ._fitting import (
+from .._fitting import (
     _admitted,
     _fit_inputs,
     _horizon_labels,
@@ -15,18 +15,18 @@ from ._fitting import (
     _prior,
     _unit_weights,
 )
-from .contracts import (
+from ..regressors.protocols import RegressorAlgorithm, RegressorPredictor
+from hedging.models.api import (
     Experiment,
     Forecasts,
-    RegressorAlgorithm,
-    RegressorPredictor,
     Signals,
-    _NamedPrior,
     probability_vector,
 )
 
+from hedging.models.api.probabilities import NamedPrior
+
 if TYPE_CHECKING:
-    from .training import TrainingPopulation
+    from hedging.models.training import TrainingPopulation
 
 __all__ = ["fit_direct", "FittedDirect"]
 
@@ -46,11 +46,11 @@ class FittedDirect:
     feature_columns: tuple[str, ...] = field(kw_only=True)
 
     def __post_init__(self):
-        object.__setattr__(self, "target_prior", _NamedPrior(self.target_prior))
+        object.__setattr__(self, "target_prior", NamedPrior(self.target_prior))
         object.__setattr__(
             self,
             "base_priors",
-            {h: _NamedPrior(v) for h, v in self.base_priors.items()},
+            {h: NamedPrior(v) for h, v in self.base_priors.items()},
         )
 
     def predict(self, signals: Signals) -> Forecasts:

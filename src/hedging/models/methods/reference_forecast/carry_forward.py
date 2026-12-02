@@ -2,8 +2,8 @@
 
 import pandas as pd
 
-from hedging.reference import ReferenceResult
-from .contracts import Forecasts, ReferenceInputs, forecast_grid
+from hedging.reference.api import ReferenceResult
+from hedging.models.api import Forecasts, ReferenceInputs, forecast_grid
 
 __all__ = ["reference_forecasts"]
 

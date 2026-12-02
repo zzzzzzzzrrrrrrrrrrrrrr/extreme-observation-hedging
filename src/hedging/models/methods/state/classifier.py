@@ -8,20 +8,20 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import MECHANISMS
-from ._fitting import _admitted, _fit_inputs, _prior
-from .contracts import (
-    ClassifierAlgorithm,
-    ClassifierPredictor,
+from .._fitting import _admitted, _fit_inputs, _prior
+from .protocols import ClassifierAlgorithm, ClassifierPredictor
+from hedging.models.api import (
     Experiment,
     Probabilities,
     Signals,
-    _NamedPrior,
     check_prediction_spec,
     observable_matrix,
 )
 
+from hedging.models.api.probabilities import NamedPrior
+
 if TYPE_CHECKING:
-    from .training import TrainingPopulation
+    from hedging.models.training import TrainingPopulation
 
 __all__ = ["fit_classifier", "FittedClassifier"]
 
@@ -39,7 +39,7 @@ class FittedClassifier:
     feature_columns: tuple[str, ...] = field(kw_only=True)
 
     def __post_init__(self):
-        object.__setattr__(self, "training_prior", _NamedPrior(self.training_prior))
+        object.__setattr__(self, "training_prior", NamedPrior(self.training_prior))
 
     def predict(self, signals: Signals) -> Probabilities:
         """Publish raw named probabilities for every signal, including quiet dates."""

@@ -7,17 +7,16 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hedging.domain import MECHANISMS
-from ._fitting import _admitted, _fit_inputs, _horizon_labels, _prediction_grid
-from .contracts import (
+from .._fitting import _admitted, _fit_inputs, _horizon_labels, _prediction_grid
+from ..regressors.protocols import RegressorAlgorithm, RegressorPredictor
+from hedging.models.api import (
     Experiment,
     ExpertLevels,
-    RegressorAlgorithm,
-    RegressorPredictor,
     Signals,
 )
 
 if TYPE_CHECKING:
-    from .training import TrainingPopulation
+    from hedging.models.training import TrainingPopulation
 
 __all__ = ["fit_experts", "FittedExperts"]
 

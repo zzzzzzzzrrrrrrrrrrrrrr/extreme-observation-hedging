@@ -165,7 +165,17 @@ def calibrate_simulator(
             "Development needs at least two varying eligible market returns."
         )
 
-    rows = reference.rows
+    columns = [
+        "series_id",
+        "session",
+        "beta_after",
+        "residual",
+        "paired_return_available",
+        "is_terminal",
+        "market_is_terminal",
+    ]
+    rows = reference.rows.loc[:, columns].copy()
+    rows.attrs.clear()
     clock = sessions[(sessions >= scale_start) & (sessions <= end)]
     anchor_positions = clock.get_indexer(anchors)
     rows = rows.loc[rows.session.between(scale_start, end)]

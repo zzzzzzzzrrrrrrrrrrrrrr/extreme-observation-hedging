@@ -8,17 +8,10 @@ import pandas as pd
 import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import (
-    FEATURE_COLUMNS,
-    FeatureSettings,
-    ReferenceSettings,
-    build_features,
-    estimate_reference,
-)
+from hedging.features import FEATURE_COLUMNS
 from hedging.samples import SamplePlan, build_samples, verify_sample_delivery
 from hedging.simulation import FamilyRequest, SimulationOutput, run_monte_carlo
-from hedging.simulation.contracts import verify_simulation_frame
-from hedging.simulation.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.api.contracts import verify_simulation_frame
 
 
 def schedule():
@@ -77,6 +70,8 @@ def table_family(family="a", ids=("p7", "p2"), dgp="table", version="v1"):
 
 
 def test_common_monte_carlo_caller_accepts_independent_generating_laws():
+    from hedging.simulation.methods.gaussian import SimulationSettings, simulate_family
+
     def table_generator(*, family_id, path_ids, seed):
         # A deterministic table law has no random innovations; its seed is inert.
         ids = tuple(f"{family_id}/{path_ids[state]}" for state in ("N", "B"))
@@ -144,6 +139,9 @@ def test_common_caller_rejects_a_manifest_changed_after_generation():
 
 
 def observable_features(history):
+    from hedging.features.methods.causal import FeatureSettings, build_features
+    from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
+
     pairs = PairSelection(
         stock_terminal=False,
         stock_unknown=False,

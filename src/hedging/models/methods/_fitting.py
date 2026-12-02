@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import MECHANISMS
-from .contracts import check_prediction_spec, forecast_grid, observable_matrix
+from hedging.models.api import check_prediction_spec, forecast_grid, observable_matrix
 
 
 def _unit_weights(weights):
@@ -35,12 +35,7 @@ def _regularization(value):
 
 
 def _fit_inputs(population, predictors, model_id):
-    if (
-        population.role != "training"
-        or not population.targets["split"].eq("training").all()
-    ):
-        raise ValueError("Parameter fitting requires the training role")
-    population.verify()
+    population.require_role("training")
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("Supply the versioned fitted model ID")
     x = observable_matrix(

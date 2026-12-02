@@ -10,8 +10,8 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from hedging.simulation import FamilyRequest, run_monte_carlo
-from hedging.simulation.gaussian import SimulationSettings, simulate_family
-from hedging.simulation.mechanisms import beta_jumps, normal
+from hedging.simulation.methods.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.methods.gaussian.mechanisms import beta_jumps, normal
 
 
 IDS = {"N": 73, "O": 29, "V": 41, "B": 12}

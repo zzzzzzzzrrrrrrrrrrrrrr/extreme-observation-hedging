@@ -18,7 +18,8 @@ import pandas as pd
 from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar, prepare_observations
 
-from .contracts import SimulationOutput
+from hedging.simulation import SimulationOutput
+
 from .innovations import InnovationSampler, standard_normal
 from .mechanisms import (
     Mechanism,

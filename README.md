@@ -7,9 +7,10 @@ hedge, and the losses from reacting too much or too little.
 
 ```text
 src/finance_data_access/   Reusable provider configuration, connections and requests
-src/hedging/               Reference estimation, sample plans and project paths
+src/hedging/               Hedge research modules, sample plans and project paths
   domain/                  Market clock, observable histories and mechanism identities
   real_data/               Study-specific acquisition, cohort checks and CIZ preparation
+  reference/, features/    Reference deliveries, observable schemas and selected methods
   simulation/              Shared path deliveries, Gaussian baseline and its calibration
   models/                  Independent fitted methods and sourced, unclipped forecasts
   strategy/                Decisions, execution, accounts and clocked replay
@@ -29,8 +30,8 @@ estimation inputs from trading and return-valuation facts. The
 bounded extraction and formation coverage.
 
 Use `hedging.real_data` for the saved-study and in-memory CIZ entry points.
-Use `hedging.simulation.gaussian` for baseline generation and
-`hedging.simulation.calibration` for its development calibration.
+Use `hedging.simulation.methods.gaussian` for baseline generation and
+`hedging.simulation.methods.gaussian.calibration` for its development calibration.
 Other DGPs can deliver `hedging.simulation.SimulationOutput` to the same
 feature and supervision pipeline. The [architecture](docs/architecture.md#dependency-boundaries)
 identifies the owner and supported import path for each shared contract.
@@ -38,7 +39,7 @@ identifies the owner and supported import path for each shared contract.
 The [reference and simulation guide](docs/reference-simulation.md) runs a
 synthetic example through causal EW estimation and features, development-only
 simulator calibration, N/O/V/B path generation and family-grouped supervision
-at two and three sessions. The [model handoff](docs/model-handoff.md#run-the-m3-baseline)
+at two and three sessions. The [model handoff](docs/model-handoff.md#compose-reusable-model-components)
 runs the candidate classifier, conditional and direct beta regressions, probability
 calibration and prediction combination on synthetic inputs.
 
@@ -191,7 +192,7 @@ The entry point runs these checks and reports each result:
 
 The default scope uses Git-tracked Python files and the check script itself.
 For a pending milestone, append `--include` and the exact new source and test
-paths to the same command. For example, `--include src/hedging/reference.py
+paths to the same command. For example, `--include src/hedging/reference/api.py
 tests/test_reference.py` adds both files to the selected scope. For an
 unstaged file move, supply `--move OLD NEW` for each pair. The check requires
 an absent tracked source or test and its existing replacement, and prints

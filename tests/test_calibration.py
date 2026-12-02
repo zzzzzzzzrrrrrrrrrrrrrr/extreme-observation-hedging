@@ -6,13 +6,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hedging.simulation.calibration import (
+from hedging.simulation.methods.gaussian.calibration import (
     CalibrationPeriod,
     CalibrationSettings,
     calibrate_simulator,
 )
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import ReferenceSettings, estimate_reference
+from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
+from hedging.reference import ReferenceSpecification
 
 
 DATES = pd.DatetimeIndex(
@@ -97,8 +98,46 @@ def calibrate(ref, *, settings=SETTINGS, selection=ALLOW, period=PERIOD, **kwarg
     )
 
 
+def frozen_reference(**kwargs):
+    """Independent fixed-coefficient producer for the calibration numeric oracle.
+
+    Calibration accepts any declared reference method. This fixture freezes
+    its exact two-point initial fit; it does not claim current EW readiness.
+    """
+    reference = make_reference(**kwargs)
+    rows = reference.rows.copy()
+    ready = rows.update_count.ge(2)
+    rows["beta_after"] = rows.series_id.map({11: 2.0, 22: 0.5}).where(ready)
+    rows["alpha_after"] = np.where(ready, 0.0, np.nan)
+    rows["scale_after"] = np.where(ready, 0.0, np.nan)
+    for field in ("alpha", "beta", "scale"):
+        rows[field + "_before"] = rows.groupby("series_id")[field + "_after"].shift()
+    rows["beta_se_before"] = rows.scale_before
+    rows["after_status"] = np.where(ready, "ready", "insufficient_history")
+    rows["prior_status"] = np.where(
+        rows.beta_before.notna(), "ready", "insufficient_history"
+    )
+    rows["residual"] = (
+        rows.stock_excess - rows.beta_before * rows.market_excess
+    ).where(rows.residual_selected)
+    rows["residual_status"] = np.select(
+        [
+            ~rows.paired_return_available,
+            ~rows.residual_selected,
+            rows.beta_before.isna(),
+        ],
+        ["unavailable_pair", "excluded_by_rule", "prior_unavailable"],
+        default="measured",
+    )
+    return replace(
+        reference,
+        rows=rows,
+        specification=ReferenceSpecification("fixed-initial-fit-fixture/v1", {}),
+    )
+
+
 def test_same_stock_month_end_pairs_and_one_market_per_close():
-    ref = make_reference()
+    ref = frozen_reference()
     result = calibrate(ref)
     assert result.market_count == result.market_sessions == 2
     assert result.market_sd == pytest.approx(0.02 / np.sqrt(2))
@@ -113,7 +152,7 @@ def test_same_stock_month_end_pairs_and_one_market_per_close():
     assert two.beta_after == pytest.approx(0.5)
     assert two.residual_count == 1 and not two.sd_usable and pd.isna(two.residual_sd)
     # Changing outside returns on both sides of the allowed history cannot enter calibration.
-    other = calibrate(make_reference(outside=0.2))
+    other = calibrate(frozen_reference(outside=0.2))
     pd.testing.assert_frame_equal(result.records, other.records)
     assert result.market_sd == other.market_sd
 
@@ -192,3 +231,17 @@ def test_reference_handoff_exposes_only_authorized_facts_and_next_clock_label():
     assert calibrate(ref).next_session == DATES[5]
     with pytest.raises(ValueError, match="disagrees"):
         calibrate(ref, next_session=DATES[6])
+
+
+def test_current_ew_reference_cannot_calibrate_from_an_unsupported_carried_fit():
+    reference = make_reference()
+    rows = reference.rows.set_index(["series_id", "session"])
+    # Jan 30 can use the supported Jan 29 prior, but its excluded observation
+    # does not replenish mass; Jan 31 has no supported prediction error/anchor.
+    assert rows.loc[(11, DATES[3]), "residual_status"] == "measured"
+    assert rows.loc[(11, DATES[4]), "residual_status"] == "prior_unavailable"
+    assert rows.loc[(11, DATES[4]), "after_status"] == "insufficient_recent_history"
+    result = calibrate(reference)
+    assert result.records.beta_after.isna().all()
+    assert not result.records.sd_usable.any()
+    assert not result.records.mad_usable.any()
