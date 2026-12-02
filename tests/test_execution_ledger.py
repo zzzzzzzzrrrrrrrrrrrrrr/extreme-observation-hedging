@@ -485,7 +485,13 @@ def test_post_liquidation_distribution_payment_uses_locked_entitlement_shares():
     market = [
         close(0, price(50), price(10)),
         close(1, price(47), price(10), distributions=(Distribution("d", "stock", 3),)),
-        close(2, price(47), price(10), payments=(Payment("d", 2),)),
+        close(
+            2,
+            price(47),
+            price(10),
+            payments=(Payment("d", 2),),
+            cash_lend_rate=0.1,
+        ),
         close(3, price(47), price(10)),
     ]
     out = replay(
@@ -497,9 +503,18 @@ def test_post_liquidation_distribution_payment_uses_locked_entitlement_shares():
         liquidation_session=1,
     )
     assert out.loc[1, "gross_pnl"] == 0 and not out.loc[1, "stock_shares"]
+    assert out.loc[1, ["cash", "distributions_receivable", "equity"]].tolist() == [
+        94,
+        6,
+        100,
+    ]
     assert out.loc[
         2, ["beginning_stock_claim", "stock_distributions_paid", "gross_pnl"]
     ].tolist() == [6, 4, -2]
+    # The $4 payment settles a $6 claim; only the opening $94 cash earns interest.
+    assert out.loc[
+        2, ["cash_interest", "net_pnl", "cash", "equity"]
+    ].tolist() == pytest.approx([9.4, 7.4, 107.4, 107.4])
     assert (
         out.loc[2, "gross_excess_return"] == -0.02
         and out.loc[2, "risk_status"] == "available"

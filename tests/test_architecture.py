@@ -108,8 +108,10 @@ def _subsystem(name):
         return "finance_data_access"
     if name.startswith((f"{MODELS}.classifiers.", f"{MODELS}.regressors.")):
         return ".".join(name.split(".")[:4])
-    # Each DGP owns its private calibration/generation helpers.
-    return ".".join(name.split(".")[: 3 if name.startswith(f"{SIM}.") else 2])
+    # Simulation components and strategy owners retain their private helpers.
+    if name.startswith((f"{SIM}.", f"{STRATEGY}.")):
+        return ".".join(name.split(".")[:3])
+    return ".".join(name.split(".")[:2])
 
 
 def _exports(tree):
@@ -243,6 +245,30 @@ def test_public_symbols_and_dynamic_dependencies():
             False,
             id="dynamic-import",
         ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from .ledger import _value",
+            False,
+            id="strategy-private-symbol",
+        ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from . import ledger\nledger._value(2, 3)",
+            False,
+            id="strategy-private-attribute",
+        ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from .ledger import Ledger",
+            True,
+            id="strategy-public-symbol",
+        ),
+        pytest.param(
+            f"{STRATEGY}.ledger._helpers.nested",
+            "from .. import _value",
+            True,
+            id="strategy-same-owner-nested-helper",
+        ),
     ]
     + [
         pytest.param(caller, code, allowed, id=f"{owner}-{case}")
@@ -316,6 +342,7 @@ def test_private_symbol_and_dynamic_import_cannot_bypass_boundaries(
             '__all__ = ["TrainingPopulation", "prepare_population"]'
         ),
         f"{SIM}.calibration": ast.parse('__all__ = ["CalibrationResult", "calibrate"]'),
+        f"{STRATEGY}.ledger": ast.parse('__all__ = ["Ledger"]'),
         caller: ast.parse(code),
     }
     path = Path(caller.rsplit(".", 1)[-1] + ".py")

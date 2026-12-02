@@ -31,8 +31,8 @@ src/
       classifier.py        common classification admission and lifecycle
       experts.py           named state/horizon correction heads
       direct.py            horizon-specific level heads and weights
-      classifiers/         independent Logistic and Gaussian NB algorithms
-      regressors/          reusable regression algorithms, initially Ridge
+      classifiers/         independent classification algorithms
+      regressors/          reusable regression algorithms
       _fitting.py          shared admission helpers; optional baseline scaling
       probabilities.py     calibration and prior adjustment
       combination.py       probability-weighted beta levels
@@ -197,7 +197,7 @@ weights, availability and public artifact production. For example:
 ```python
 fitted = fit_classifier(population, algorithm=chosen_algorithm,
                         predictors=predictors, model_id=model_id)
-raw = fitted.predict(signals)  # Same caller for Logistic and Gaussian NB.
+raw = fitted.predict(signals)  # Same caller for every classifier algorithm.
 outputs = run_monte_carlo(chosen_generator, requests)
 ```
 
