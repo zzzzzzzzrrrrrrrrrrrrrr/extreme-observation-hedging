@@ -145,12 +145,24 @@ Assign a new artifact ID when calibration settings or upstream inputs change. Si
 intercept; an impossible simple total return raises with its family and
 session. Rerolling until a path passes would condition the simulation.
 
+The common caller is `run_monte_carlo(generator, requests)`, exported with
+`FamilyRequest` from `hedging.simulation`. Bind the baseline with
+`partial(simulate_family, calibration, scenario)`; an independent callable uses
+the same `family_id`, `path_ids` and `seed` keywords and returns `SimulationOutput`.
+Compatible baseline variants inject `innovations` and named `mechanisms`.
+Custom components declare their DGP identity/version and `component_settings`;
+those settings identify configurations even if realized paths happen to coincide.
+Primitive innovation groups remain paired across compatible variants.
+
+`ReferenceResult.specification` records method identity and scalar parameters;
+EW settings belong to the candidate estimator, not the calibration contract.
+
 ## 4. Align targets for a model owner
 
 ```python
 # These inclusive bounds are the fixture's declared protocol.
 window = (9, 20, 20)
-samples = build_samples(features, family.truth, sim.calendar,
+samples = build_samples(features, family.truth, sim.calendar, reference=features,
                         feature_columns=FEATURE_COLUMNS, plan=plan, path_ids=training_ids,
                         first_signal=window[0], last_signal=window[1], last_target=window[2])
 verify_sample_delivery([samples], plan=plan, path_ids=training_ids, windows=window,
@@ -169,8 +181,8 @@ whole trajectory, including quiet dates. The two horizon columns refer to the
 same path at the second and third subsequent exchange closes; the output
 retains the target date, raw level and reason for each unavailable target.
 The producer declares the observable column names explicitly. A replacement
-feature set can retain the signal keys and prior beta and supply its own
-column list to the same aligner. Individual predictors can still be missing
+feature set retains the signal keys and supplies its own column list. Pass the
+reference anchor separately with `reference=`; it need not be a predictor. Individual predictors can still be missing
 on an eligible target row. Use the
 common sample protocol when comparing models on the same task.
 
@@ -238,3 +250,14 @@ innovations and assigning generation identities faithfully. They cannot
 detect hidden reuse across independently assembled plans. Real inference
 takes only observable features and fitted artifacts. See the
 [model handoff](model-handoff.md).
+
+Published simulation outputs and supervised samples expose `verify()` and
+`content_id`. Verify an output before extracting/concatenating its manifests.
+`feature_artifact` verifies its parent; the aligner checks delivered feature,
+truth and reference frames, and model admission verifies completed samples.
+For a legitimate subset, call `verify_simulation_frame(frame)` from
+`hedging.simulation.contracts` **before** selecting rows/columns; the returned
+view retains provenance without incorrectly inheriting the full frame's seal.
+Raw, explicitly supplied frames remain producer-owned inputs; their provenance
+strings alone do not authenticate values. Revised deliveries are constructed
+explicitly and acquire new content identities.

@@ -55,7 +55,7 @@ def policy(**changes):
     return ReplayPolicy(**(spec | changes))
 
 
-def signals(clock, targets, band, *, strategy="M"):
+def signals(clock, targets, band, *, strategy="M", limits=(-2, 2)):
     dtype = clock.sessions.dtype
     if pd.api.types.is_integer_dtype(dtype):
         dtype = "Int64"
@@ -73,6 +73,8 @@ def signals(clock, targets, band, *, strategy="M"):
                 target_session=clock.shift(s, 2),
                 target_ratio=h,
                 band=band,
+                limit_low=limits[0],
+                limit_high=limits[1],
                 status="available" if h is not None else "missing_features",
             )
             for s, h in targets
@@ -310,7 +312,7 @@ def test_verified_zero_settlement_is_total_loss_and_hedge_close_waits_for_a_quot
 def test_hard_limit_overrides_a_wide_band_and_needs_a_valid_target():
     clock = TradingCalendar([0, 1, 2])
     market = [close(0, price(10), price(10)), close(1, price(10), price(12))]
-    ins = signals(clock, [(0, 0.9)], 2)
+    ins = signals(clock, [(0, 0.9)], 2, limits=(-1, 1))
     spec = policy(initial_ratio=1.0, limits=(-1, 1))
     out = replay(clock, market, ins, spec, last_session=1)
     assert out.loc[1, "execution_status"] == "hard_limit"
@@ -318,7 +320,13 @@ def test_hard_limit_overrides_a_wide_band_and_needs_a_valid_target():
         [30, 7.5]
     )
     with pytest.raises(ValueError, match="prescribed available target"):
-        replay(clock, market, signals(clock, [(0, None)], 2), spec, last_session=1)
+        replay(
+            clock,
+            market,
+            signals(clock, [(0, None)], 2, limits=(-1, 1)),
+            spec,
+            last_session=1,
+        )
 
 
 def test_partial_fills_unique_snapshot_and_independent_execution_valuation_prices():
@@ -412,6 +420,7 @@ def test_public_execution_binds_clock_instrument_strategy_observation_and_market
         strategy_id="M",
         source_id="source",
         clock_id=clock.clock_id,
+        limits=spec.limits,
     )
     for changes in (
         dict(series_id="other"),
@@ -476,7 +485,13 @@ def test_post_liquidation_distribution_payment_uses_locked_entitlement_shares():
     market = [
         close(0, price(50), price(10)),
         close(1, price(47), price(10), distributions=(Distribution("d", "stock", 3),)),
-        close(2, price(47), price(10), payments=(Payment("d", 2),)),
+        close(
+            2,
+            price(47),
+            price(10),
+            payments=(Payment("d", 2),),
+            cash_lend_rate=0.1,
+        ),
         close(3, price(47), price(10)),
     ]
     out = replay(
@@ -488,9 +503,18 @@ def test_post_liquidation_distribution_payment_uses_locked_entitlement_shares():
         liquidation_session=1,
     )
     assert out.loc[1, "gross_pnl"] == 0 and not out.loc[1, "stock_shares"]
+    assert out.loc[1, ["cash", "distributions_receivable", "equity"]].tolist() == [
+        94,
+        6,
+        100,
+    ]
     assert out.loc[
         2, ["beginning_stock_claim", "stock_distributions_paid", "gross_pnl"]
     ].tolist() == [6, 4, -2]
+    # The $4 payment settles a $6 claim; only the opening $94 cash earns interest.
+    assert out.loc[
+        2, ["cash_interest", "net_pnl", "cash", "equity"]
+    ].tolist() == pytest.approx([9.4, 7.4, 107.4, 107.4])
     assert (
         out.loc[2, "gross_excess_return"] == -0.02
         and out.loc[2, "risk_status"] == "available"
@@ -575,7 +599,7 @@ def test_unchanged_boundary_position_with_fractional_shares_needs_no_fallback(
 ):
     clock = TradingCalendar([0, 1, 2])
     spec = policy(initial_ratio=initial_ratio, limits=(-1, 1))
-    targets = signals(clock, [(0, None)], 0)
+    targets = signals(clock, [(0, None)], 0, limits=spec.limits)
     opening = close(0, price(10), price(95.02))
     market = [opening, close(1, price(10), price(95.02))]
     out = replay(clock, market, targets, spec, last_session=1)
@@ -593,7 +617,7 @@ def test_replay_binds_both_instruction_limits_and_publishes_the_funded_protocol(
     spec = policy(
         initial_ratio=0.1, limits=(-0.5, 1.5), stock_cost_bps=2, hedge_cost_bps=3
     )
-    manual = signals(clock, [(1, 0.25)], 0.1)
+    manual = signals(clock, [(1, 0.25)], 0.1, limits=spec.limits)
     if mode == "shares":
         run = replay_shares
         facts = [close(day, price(10), price(10)) for day in [1, 2]]
@@ -640,9 +664,9 @@ def test_replay_binds_both_instruction_limits_and_publishes_the_funded_protocol(
     for outside in (-0.6, 1.6):
         with pytest.raises(ValueError, match="limits"):
             replay_with(manual.assign(target_ratio=outside))
-    legacy = replay_with(manual)
+    with pytest.raises(ValueError, match="limits"):
+        replay_with(signed.drop(columns=["limit_low", "limit_high"]))
     matched = replay_with(signed)
-    pd.testing.assert_frame_equal(legacy, matched)
     stamps = dict(
         notional=100.0,
         initial_cash=100.0,

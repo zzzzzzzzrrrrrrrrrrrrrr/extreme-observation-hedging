@@ -145,10 +145,15 @@ def revision_targets(forecasts: Forecasts, *, limits: Iterable[float]) -> pd.Dat
     rows = rows.merge(
         prior, how="left", on=["series_id", "prior_signal"], validate="one_to_one"
     )
+    anchor = (
+        forecasts.signals.reference_beta
+        if isinstance(forecasts.signals, Signals)
+        else signals.beta_before
+    )
     rows = rows.merge(
-        signals[["series_id", "session", "beta_before"]].rename(
-            columns={"session": "signal_session"}
-        ),
+        signals[["series_id", "session"]]
+        .assign(beta_before=anchor)
+        .rename(columns={"session": "signal_session"}),
         on=["series_id", "signal_session"],
         how="left",
         validate="one_to_one",

@@ -6,11 +6,23 @@
   scope, and completion criteria; assign an owner and discuss overlapping work.
   Small corrections can go directly to a PR.
 - Use a task branch and a focused PR linked to the Issue when applicable.
-  Explain the resulting behavior and how it was checked. Get one teammate's
+  Do not use `main` for routine development or push directly to it. Explain
+  the resulting behavior and how it was checked. Get one teammate's
   approval before merging; address review comments and obtain a new review
   after substantive changes.
-- Explain changes to the data sample, statistical methods, or evaluation
-  assumptions so reviewers can assess their effect on results.
+- Contributors may independently extend research components, replace compatible
+  algorithms, conduct experiments and change implementation details within
+  established ownership boundaries and the approved research protocol.
+- Changes to architectural boundaries, public contracts, dependency direction,
+  governance instructions or architecture enforcement require explicit approval
+  from the designated architecture maintainer before implementation. Identify
+  that maintainer in the Issue or PR and record their approval; contributors may
+  propose changes but must not implement them unilaterally or weaken existing
+  constraints to accommodate an implementation.
+- Changes to the approved research protocol require separate research-owner
+  approval before implementation, recorded in the Issue or PR. Explain changes
+  to the data sample, statistical methods or evaluation assumptions so the
+  research owner can assess their effect on results.
 
 ## Shared documents
 

@@ -70,7 +70,10 @@ FACADE_OWNERS = {
     REAL_DATA: {
         PANEL: ["CizPreparation", "prepare_ciz_observations", "load_study_observations"]
     },
-    SIM: {CONTRACTS: ["SimulationOutput"]},
+    SIM: {
+        CONTRACTS: ["SimulationOutput"],
+        f"{SIM}.monte_carlo": ["FamilyRequest", "FamilyGenerator", "run_monte_carlo"],
+    },
     "finance_data_access": {
         "finance_data_access.clients": ["DataAccess"],
         "finance_data_access.config": [
@@ -103,8 +106,12 @@ def _sources():
 def _subsystem(name):
     if name.startswith("finance_data_access"):
         return "finance_data_access"
-    # Each DGP owns its private calibration/generation helpers.
-    return ".".join(name.split(".")[: 3 if name.startswith(f"{SIM}.") else 2])
+    if name.startswith((f"{MODELS}.classifiers.", f"{MODELS}.regressors.")):
+        return ".".join(name.split(".")[:4])
+    # Simulation components and strategy owners retain their private helpers.
+    if name.startswith((f"{SIM}.", f"{STRATEGY}.")):
+        return ".".join(name.split(".")[:3])
+    return ".".join(name.split(".")[:2])
 
 
 def _exports(tree):
@@ -152,6 +159,9 @@ def _public_access(module, path, trees):
             )
 
     def public_symbol(owner, symbol, node):
+        # This is the deliberately shared internal fitting implementation.
+        if owner == f"{MODELS}._fitting" and module.startswith(f"{MODELS}."):
+            return
         if owner not in trees or _subsystem(module) == _subsystem(owner):
             return
         exports = _exports(trees[owner])
@@ -235,6 +245,30 @@ def test_public_symbols_and_dynamic_dependencies():
             False,
             id="dynamic-import",
         ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from .ledger import _value",
+            False,
+            id="strategy-private-symbol",
+        ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from . import ledger\nledger._value(2, 3)",
+            False,
+            id="strategy-private-attribute",
+        ),
+        pytest.param(
+            f"{STRATEGY}.replay",
+            "from .ledger import Ledger",
+            True,
+            id="strategy-public-symbol",
+        ),
+        pytest.param(
+            f"{STRATEGY}.ledger._helpers.nested",
+            "from .. import _value",
+            True,
+            id="strategy-same-owner-nested-helper",
+        ),
     ]
     + [
         pytest.param(caller, code, allowed, id=f"{owner}-{case}")
@@ -308,6 +342,7 @@ def test_private_symbol_and_dynamic_import_cannot_bypass_boundaries(
             '__all__ = ["TrainingPopulation", "prepare_population"]'
         ),
         f"{SIM}.calibration": ast.parse('__all__ = ["CalibrationResult", "calibrate"]'),
+        f"{STRATEGY}.ledger": ast.parse('__all__ = ["Ledger"]'),
         caller: ast.parse(code),
     }
     path = Path(caller.rsplit(".", 1)[-1] + ".py")
@@ -337,13 +372,18 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
     # rather than reproducing Import Linter's implementation in our own tests.
     checkout = tmp_path / "src"
     shutil.copytree(SRC, checkout, ignore=shutil.ignore_patterns("__pycache__"))
-    for package, symbol in (("models", "Signals"), ("simulation", "SimulationOutput")):
+    for package, symbol, facade in (
+        ("models", "Signals", "models"),
+        ("models/classifiers", "ClassifierAlgorithm", "models.contracts"),
+        ("models/regressors", "RegressorAlgorithm", "models.contracts"),
+        ("simulation", "SimulationOutput", "simulation"),
+    ):
         candidate = checkout / "hedging" / package / "alternative"
         candidate.mkdir()
         (candidate / "__init__.py").write_text("", encoding="utf-8")
         (candidate / "_helper.py").write_text("def compute(): pass\n", encoding="utf-8")
         (candidate / "compute.py").write_text(
-            f"from ._helper import compute\nfrom hedging.{package} import {symbol}\n",
+            f"from ._helper import compute\nfrom hedging.{facade} import {symbol}\n",
             encoding="utf-8",
         )
     command = [
@@ -361,6 +401,21 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
     )
     assert baseline.returncode == 0, baseline.stdout + baseline.stderr
     for relative, addition, contract in (
+        (
+            "models/classifiers/alternative/compute.py",
+            "from hedging.models.classifiers.logistic import LogisticClassifier\n",
+            "Classifier algorithms",
+        ),
+        (
+            "models/classifier.py",
+            "from hedging.models.classifiers import LogisticClassifier\n",
+            "Model lifecycles",
+        ),
+        (
+            "simulation/monte_carlo.py",
+            "from hedging.simulation.gaussian import simulate_family\n",
+            "Monte Carlo",
+        ),
         (
             "models/alternative/compute.py",
             "from hedging.models.direct import fit_direct\n",
@@ -470,7 +525,7 @@ assert not blocked, (entry, blocked)
 loaded = loaded_project()
 # Parent initializers and lazy exports are real runtime imports, even when a
 # static graph cannot see which exported symbol a caller will request.
-owner = ".".join(entry.split(".")[:3])
+owner = next((p for p in candidate_owners if entry == p or entry.startswith(p + ".")), None)
 if owner in candidate_owners:
     peers = candidate_owners - {owner}
     assert not any(m == p or m.startswith(p + ".") for m in loaded for p in peers), (entry, loaded)
@@ -499,13 +554,24 @@ _SHARED = {
     "hedging.models.reference",
     "hedging.simulation.contracts",
     "hedging.simulation.calibration",
+    "hedging.simulation.monte_carlo",
+    "hedging.simulation.mechanisms",
+    "hedging.simulation.innovations",
+    "hedging.models.classifiers",
+    "hedging.models.regressors",
 }
 
 
 @pytest.mark.parametrize("entry", sorted(_sources()))
 def test_module_imports_from_checkout_without_side_effects(entry):
     candidates = {
-        ".".join(name.split(".")[:3])
+        ".".join(
+            name.split(".")[
+                : 4
+                if name.startswith((f"{MODELS}.classifiers.", f"{MODELS}.regressors."))
+                else 3
+            ]
+        )
         for name in _sources()
         if name.startswith((f"{MODELS}.", f"{SIM}."))
     } - _SHARED

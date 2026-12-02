@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .coverage import DAY_KEY, _numbers, _paired, reconcile
+from .coverage import DAY_KEY, _numbers, _paired, _scope_frame, reconcile
 
 __all__ = ["evaluate_replays", "ReplayEvaluation"]
 
@@ -177,17 +177,21 @@ def evaluate_replays(
         raise ValueError("Compare replays from one common accounting capability")
     capability = capabilities.pop()
     amounts = _CASH if capability == "share_and_cash" else ["hedge_turnover_proxy"]
-    protocol = [
-        field
-        for field in _ECONOMIC_PROTOCOL
-        if any(field in table for table in results.values())
-    ]
+    protocol = list(_ECONOMIC_PROTOCOL)
+    identities = ("source_id", "market_source_id", "clock_id", "hedge_id")
     accounts = []
     for name, original in results.items():
-        frame = original.copy()
-        for field in protocol:
+        frame = _scope_frame(original).copy()
+        for field in (*protocol, *identities):
             if field not in frame or frame[field].isna().any():
                 raise ValueError(f"Every paired replay needs a declared {field}")
+        for field in identities[:3]:
+            if (
+                not frame[field]
+                .map(lambda v: isinstance(v, str) and bool(v.strip()))
+                .all()
+            ):
+                raise ValueError(f"Every paired replay needs a nonempty {field}")
         if protocol:
             changing = (
                 frame.groupby("series_id", sort=False)[protocol].nunique().gt(1).any()

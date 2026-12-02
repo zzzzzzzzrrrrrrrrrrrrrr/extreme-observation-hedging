@@ -1,6 +1,8 @@
 """A hand-written path table exercises the shared pipeline without a Gaussian fit."""
 
 from dataclasses import replace
+from functools import partial
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -14,7 +16,9 @@ from hedging.reference import (
     estimate_reference,
 )
 from hedging.samples import SamplePlan, build_samples, verify_sample_delivery
-from hedging.simulation import SimulationOutput
+from hedging.simulation import FamilyRequest, SimulationOutput, run_monte_carlo
+from hedging.simulation.contracts import verify_simulation_frame
+from hedging.simulation.gaussian import SimulationSettings, simulate_family
 
 
 def schedule():
@@ -72,6 +76,73 @@ def table_family(family="a", ids=("p7", "p2"), dgp="table", version="v1"):
     )
 
 
+def test_common_monte_carlo_caller_accepts_independent_generating_laws():
+    def table_generator(*, family_id, path_ids, seed):
+        # A deterministic table law has no random innovations; its seed is inert.
+        ids = tuple(f"{family_id}/{path_ids[state]}" for state in ("N", "B"))
+        return table_family(family=family_id, ids=ids)
+
+    calibration = SimpleNamespace(
+        source_id="fixture",
+        artifact_id="cal-v1",
+        market_sd=0.01,
+        records=pd.DataFrame(
+            {
+                "series_id": [17],
+                "session": [pd.Timestamp("2010-01-29")],
+                "beta_after": [1.0],
+                "residual_sd": [0.003],
+                "sd_usable": [True],
+            }
+        ),
+    )
+    scenario = SimulationSettings(
+        warmup_sessions=1,
+        sample_sessions=6,
+        residual_scale="residual_sd",
+        outlier_probability=0,
+        outlier_duration=1,
+        outlier_scale=1,
+        volatility_probability=0,
+        volatility_duration=1,
+        volatility_multiplier=2,
+        beta_jump_probability=0,
+        beta_jump_sd=0.2,
+        beta_half_life=3,
+        risk_free_return=0,
+    )
+    generators = [partial(simulate_family, calibration, scenario), table_generator]
+    requests = [
+        FamilyRequest(name, seed, {"N": "p7", "B": "p2"})
+        for name, seed in (("a", 19), ("b", 20))
+    ]
+    for generator in generators:
+        outputs = run_monte_carlo(generator, requests)
+        assert tuple(output.family_id for output in outputs) == ("a", "b")
+        for output in outputs:
+            output.verify()
+            assert set(output.path_manifest.mechanism) == {"N", "B"}
+            assert set(output.path_manifest.series_id) == set(output.history.series_ids)
+    assert outputs[0].truth.loc[
+        outputs[0].truth.series_id.eq("a/p2"), "true_beta"
+    ].tolist() == [1, 1, 1, 1, 2, 3, 4]
+    with pytest.raises(ValueError, match="distinct family"):
+        run_monte_carlo(table_generator, [requests[0], requests[0]])
+
+
+def test_common_caller_rejects_a_manifest_changed_after_generation():
+    output = table_family()
+    output.path_manifest.loc[0, "first_signal_session"] = 20
+
+    def cached_generator(*, family_id, path_ids, seed):
+        return output
+
+    with pytest.raises(ValueError, match="changed after delivery"):
+        run_monte_carlo(
+            cached_generator, [FamilyRequest("a", 0, {"N": "p7", "B": "p2"})]
+        )
+
+
 def observable_features(history):
     pairs = PairSelection(
         stock_terminal=False,
@@ -109,6 +180,7 @@ def align(output, plan, *, features=None, truth=None):
         features,
         output.truth if truth is None else truth,
         output.history.calendar,
+        reference=features,
         feature_columns=FEATURE_COLUMNS,
         path_ids=output.history.series_ids,
         plan=plan,
@@ -148,6 +220,38 @@ def test_table_only_delivery_and_independent_expected_grid():
     assert target.loc[("p7", 15), "target_status_3"] == "outside_path"
     assert list(batch.features) == ["series_id", "session", *FEATURE_COLUMNS]
     assert not batch.features.attrs
+    # Verify published frames before projecting a path/column subset. The
+    # reference anchor remains explicit when beta_before is not a predictor.
+    published = output.feature_artifact(
+        observable_features, feature_spec_id="causal-v1"
+    )
+    projected = verify_simulation_frame(published).query("series_id == 'p2'")
+    names = tuple(name for name in FEATURE_COLUMNS if name != "beta_before")
+    single = build_samples(
+        projected.drop(columns="beta_before"),
+        verify_simulation_frame(output.truth).query("series_id == 'p2'"),
+        output.history.calendar,
+        reference=projected[["series_id", "session", "beta_before"]],
+        feature_columns=names,
+        plan=plan,
+        path_ids=["p2"],
+        first_signal=15,
+        last_signal=20,
+        last_target=34,
+    )
+    verify_sample_delivery(
+        [single],
+        plan=plan,
+        path_ids=["p2"],
+        windows=(15, 20, 34),
+        feature_spec_id="causal-v1",
+        feature_columns=names,
+    )
+    pd.testing.assert_frame_equal(
+        single.targets,
+        batch.targets.query("series_id == 'p2'").reset_index(drop=True),
+    )
+    assert "beta_before" not in single.features
     with pytest.raises(ValueError, match="Missing planned paths"):
         verify([], plan)
     # Both tables and their self-reported session list lose the same close.
@@ -203,6 +307,25 @@ def test_same_local_generation_token_cannot_authorize_a_cross_source_join(source
             features=b.feature_artifact(
                 observable_features, feature_spec_id="causal-v1"
             ),
+        )
+    without_reference_predictor = verify_simulation_frame(cached).drop(
+        columns="beta_before"
+    )
+    with pytest.raises(ValueError, match="planned source"):
+        build_samples(
+            without_reference_predictor,
+            a.truth,
+            a.history.calendar,
+            reference=b.feature_artifact(
+                observable_features, feature_spec_id="causal-v1"
+            ),
+            feature_columns=tuple(
+                name for name in FEATURE_COLUMNS if name != "beta_before"
+            ),
+            plan=plan,
+            first_signal=15,
+            last_signal=20,
+            last_target=34,
         )
 
 

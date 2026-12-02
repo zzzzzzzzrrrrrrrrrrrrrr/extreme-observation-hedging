@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from functools import partial
 import hashlib
 import json
 from math import isfinite
 from numbers import Integral, Real
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -17,6 +19,16 @@ from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar, prepare_observations
 
 from .contracts import SimulationOutput
+from .innovations import InnovationSampler, standard_normal
+from .mechanisms import (
+    Mechanism,
+    MechanismInputs,
+    MechanismPath,
+    beta_jumps,
+    normal,
+    outliers,
+    volatility_episodes,
+)
 
 if TYPE_CHECKING:
     from .calibration import CalibrationResult
@@ -116,7 +128,7 @@ class SimulationSettings:
 
 @dataclass(frozen=True)
 class SimulatedFamily(SimulationOutput):
-    """Gaussian output with its sampled calibration anchor and replay settings."""
+    """Calibrated family with its sampled anchor and baseline scenario settings."""
 
     first_signal_session: int
     seed: int
@@ -128,6 +140,7 @@ class SimulatedFamily(SimulationOutput):
     base_beta: float
     base_residual_scale: float
     market_sd: float
+    component_settings: Mapping[str, str | int | float | bool | None] | None = None
 
 
 def _public_keys(tokens, entropy):
@@ -191,12 +204,22 @@ def _draw_pair(records, scale, rng):
     )
 
 
-def _episode_indices(arrivals, duration):
-    """Map active sessions to the arrival that supplies their pulse."""
-    positions = np.arange(len(arrivals))
-    latest = np.maximum.accumulate(np.where(arrivals, positions, -1))
-    active = (latest >= 0) & (positions - latest < duration)
-    return active, latest
+def _mechanism_arrays(path: MechanismPath, n: int):
+    names = (
+        "beta",
+        "shock_start",
+        "additive_shock",
+        "residual_multiplier",
+        "beta_jump",
+    )
+    arrays = tuple(np.asarray(getattr(path, name)) for name in names)
+    if any(values.shape != (n,) for values in arrays):
+        raise ValueError("A mechanism must return one value per requested session")
+    if arrays[1].dtype != np.dtype(bool) or any(
+        not np.isfinite(values).all() for values in arrays
+    ):
+        raise ValueError("A mechanism needs finite values and boolean shock starts")
+    return arrays
 
 
 def _check_total_return(excess, rf, label, family_id):
@@ -217,6 +240,11 @@ def simulate_family(
     family_id: str,
     path_ids: Mapping[str, int | str],
     seed: int,
+    innovations: InnovationSampler = standard_normal,
+    mechanisms: Mapping[str, Mechanism] | None = None,
+    dgp_id: str = "gaussian",
+    dgp_version: str = _DGP_VERSION,
+    component_settings: Mapping[str, str | int | float | bool | None] | None = None,
 ) -> SimulatedFamily:
     """Draw one family with private caller tokens for the requested variants.
 
@@ -227,6 +255,16 @@ def simulate_family(
     warm-up return ends at session 1, with its preceding close at 0.
     Consumers pass only the observable history into reference and features.
     Truth columns describe the mechanism on every date, including quiet dates.
+
+    Bind compatible innovation/mechanism alternatives at composition time. A
+    mechanism mapping replaces only its named entries; other states retain
+    their scenario settings. Custom components require an explicit changed
+    DGP identity/version identifying their law and configuration. Such a change
+    needs its own research protocol; a callable contract does not approve it.
+    Supply component_settings with all bound component parameters, even when
+    they do not affect the realized path. An explicit empty mapping identifies
+    parameter-free components. These scalar settings are retained and bound to
+    the generation; arbitrary callables are never introspected.
     """
     if not isinstance(family_id, str) or not family_id.strip():
         raise ValueError("A family needs a nonempty string identity")
@@ -240,6 +278,51 @@ def simulate_family(
         raise ValueError(
             "Supply private path tokens keyed by the requested N/O/V/B variants"
         )
+    if not all(
+        isinstance(value, str) and value.strip() for value in (dgp_id, dgp_version)
+    ):
+        raise ValueError("Supply nonempty DGP and version identities")
+    if mechanisms is not None and set(mechanisms).difference(MECHANISMS):
+        raise ValueError("Replace mechanisms by their N/O/V/B names")
+    custom = innovations is not standard_normal or bool(mechanisms)
+    if custom and (dgp_id, dgp_version) == ("gaussian", _DGP_VERSION):
+        raise ValueError(
+            "Custom components require an explicit changed DGP identity/version"
+        )
+    if custom and component_settings is None:
+        raise ValueError("Custom components require explicit component_settings")
+    if component_settings is not None:
+        if not isinstance(component_settings, Mapping) or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or (value is not None and not isinstance(value, (str, int, float, bool)))
+            for key, value in component_settings.items()
+        ):
+            raise ValueError("Component settings require named scalar values")
+        component_settings = MappingProxyType(dict(component_settings))
+    state_functions: dict[str, Mechanism] = {
+        "N": normal,
+        "O": partial(
+            outliers,
+            probability=scenario.outlier_probability,
+            duration=scenario.outlier_duration,
+            scale=scenario.outlier_scale,
+        ),
+        "V": partial(
+            volatility_episodes,
+            probability=scenario.volatility_probability,
+            duration=scenario.volatility_duration,
+            multiplier=scenario.volatility_multiplier,
+        ),
+        "B": partial(
+            beta_jumps,
+            probability=scenario.beta_jump_probability,
+            sd=scenario.beta_jump_sd,
+            half_life=scenario.beta_half_life,
+        ),
+    }
+    if mechanisms:
+        state_functions.update(mechanisms)
     market_sd = float(calibration.market_sd)
     if not isfinite(market_sd) or market_sd <= 0:
         raise ValueError("A family requires a finite, positive calibrated market SD")
@@ -252,14 +335,22 @@ def simulate_family(
     pair_rng, market_rng, noise_rng, o_arrival, o_size, v_arrival, b_arrival, b_size = (
         np.random.default_rng(stream) for stream in streams
     )
+    mechanism_streams = {
+        "N": (None, None),
+        "O": (o_arrival, o_size),
+        "V": (v_arrival, None),
+        "B": (b_arrival, b_size),
+    }
     source_id, month, base_beta, scale = _draw_pair(
         calibration.records, scenario.residual_scale, pair_rng
     )
     n = int(scenario.warmup_sessions) + int(scenario.sample_sessions)
     calendar = TradingCalendar(range(1, n + 1), previous_session=0)
     sessions = calendar.sessions
-    x = market_sd * market_rng.standard_normal(n)
-    epsilon = scale * noise_rng.standard_normal(n)
+    x = market_sd * innovations(market_rng, n)
+    epsilon = scale * innovations(noise_rng, n)
+    if x.shape != (n,) or epsilon.shape != (n,):
+        raise ValueError("Innovations must supply one value per requested session")
     _check_total_return(x, scenario.risk_free_return, "market", family_id)
     market = pd.DataFrame(
         {
@@ -269,7 +360,12 @@ def simulate_family(
             "available_at": sessions,
         }
     )
-    market_key = hashlib.sha256(entropy + market_sd.hex().encode()).hexdigest()
+    market_identity = entropy + market_sd.hex().encode()
+    if innovations is not standard_normal:
+        # A changed distribution can change the market realization while
+        # preserving its underlying primitive innovation group.
+        market_identity += x.astype("<f8", copy=False).tobytes()
+    market_key = hashlib.sha256(market_identity).hexdigest()
 
     # The same calibration ID must identify a versioned input. Bind both that
     # lineage and the values actually drawn, even when an input ID was reused.
@@ -288,6 +384,10 @@ def simulate_family(
         "family": family_id,
         "public_keys": keys,
     }
+    if (dgp_id, dgp_version) != ("gaussian", _DGP_VERSION):
+        spec["components"] = {"dgp_id": dgp_id, "dgp_version": dgp_version}
+    if component_settings is not None:
+        spec["component_settings"] = dict(component_settings)
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode())
     digest.update(x.astype("<f8", copy=False).tobytes())
     stocks = []
@@ -295,30 +395,11 @@ def simulate_family(
     for mechanism in MECHANISMS:
         if mechanism not in path_ids:
             continue
-        starts = np.zeros(n, dtype=bool)
-        additive = np.zeros(n)
-        multiplier = np.ones(n)
-        jumps = np.zeros(n)
-        beta = np.full(n, base_beta)
-        if mechanism == "O":
-            starts = o_arrival.random(n) < scenario.outlier_probability
-            active, latest = _episode_indices(starts, scenario.outlier_duration)
-            sizes = scale * scenario.outlier_scale * o_size.standard_normal(n)
-            additive[active] = sizes[latest[active]]
-        elif mechanism == "V":
-            starts = v_arrival.random(n) < scenario.volatility_probability
-            active, _ = _episode_indices(starts, scenario.volatility_duration)
-            multiplier[active] = scenario.volatility_multiplier
-        elif mechanism == "B":
-            starts = b_arrival.random(n) < scenario.beta_jump_probability
-            jumps = np.where(
-                starts, scenario.beta_jump_sd * b_size.standard_normal(n), 0.0
-            )
-            rho = 2.0 ** (-1.0 / scenario.beta_half_life)
-            deviation = 0.0
-            for i, jump in enumerate(jumps):
-                deviation = rho * deviation + jump
-                beta[i] += deviation
+        arrival_rng, size_rng = mechanism_streams[mechanism]
+        path = state_functions[mechanism](
+            MechanismInputs(n, base_beta, scale, arrival_rng, size_rng, innovations)
+        )
+        beta, starts, additive, multiplier, jumps = _mechanism_arrays(path, n)
         y = beta * x + multiplier * epsilon + additive
         sid = keys[mechanism]
         _check_total_return(
@@ -381,8 +462,8 @@ def simulate_family(
         history=history,
         truth=truth,
         generation_id=generation_id,
-        dgp_id="gaussian",
-        dgp_version=_DGP_VERSION,
+        dgp_id=dgp_id,
+        dgp_version=dgp_version,
         innovation_group_id=f"gaussian-streams/{entropy.hex()}",
         path_manifest=path_manifest,
         first_signal_session=first_signal,
@@ -396,4 +477,5 @@ def simulate_family(
         base_beta=base_beta,
         base_residual_scale=scale,
         market_sd=market_sd,
+        component_settings=component_settings,
     )

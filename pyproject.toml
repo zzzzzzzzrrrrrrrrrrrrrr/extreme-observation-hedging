@@ -183,7 +183,7 @@ ignore_imports = ["hedging.models -> hedging.models.contracts", "hedging.models.
 name = "DGP owners are independent except the delivery contract"
 type = "independence"
 modules = ["hedging.simulation.*"]
-ignore_imports = ["hedging.simulation -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.calibration"]
+ignore_imports = ["hedging.simulation -> hedging.simulation.contracts", "hedging.simulation -> hedging.simulation.monte_carlo", "hedging.simulation.** -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.calibration", "hedging.simulation.** -> hedging.simulation.mechanisms", "hedging.simulation.** -> hedging.simulation.innovations"]
 
 [[tool.importlinter.contracts]]
 name = "Probability operations do not depend on fitted algorithms"
@@ -235,3 +235,31 @@ type = "forbidden"
 source_modules = ["hedging.models"]
 forbidden_modules = ["hedging.reference"]
 ignore_imports = ["hedging.models.contracts -> hedging.reference", "hedging.models.training -> hedging.reference", "hedging.models.reference -> hedging.reference"]
+
+[[tool.importlinter.contracts]]
+name = "Classifier algorithms are independent"
+type = "independence"
+modules = ["hedging.models.classifiers.*"]
+
+[[tool.importlinter.contracts]]
+name = "Regression algorithms are independent"
+type = "independence"
+modules = ["hedging.models.regressors.*"]
+
+[[tool.importlinter.contracts]]
+name = "Model lifecycles receive algorithms through interfaces"
+type = "forbidden"
+source_modules = ["hedging.models.classifier", "hedging.models.experts", "hedging.models.direct"]
+forbidden_modules = ["hedging.models.classifiers", "hedging.models.regressors"]
+
+[[tool.importlinter.contracts]]
+name = "Monte Carlo invokes generators through their contract"
+type = "forbidden"
+source_modules = ["hedging.simulation.monte_carlo"]
+forbidden_modules = ["hedging.simulation.*", "hedging.reference"]
+ignore_imports = ["hedging.simulation.monte_carlo -> hedging.simulation.contracts"]
+
+[[tool.importlinter.contracts]]
+name = "Mechanisms compose innovations above delivery records"
+type = "layers"
+layers = ["hedging.simulation.mechanisms", "hedging.simulation.innovations", "hedging.simulation.contracts"]

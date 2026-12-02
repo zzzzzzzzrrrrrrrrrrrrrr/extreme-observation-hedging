@@ -56,9 +56,9 @@ Keep each topic in its designated document rather than repeating it here.
 - Notebooks organize experiments and explain results using reusable modules.
   Keep one executable `.ipynb` source per report; rendered files belong in ignored
   `reports/`.
-- Before implementing a new component, establish its responsibility, skeleton
-  location, public interfaces and contracts. Do not retrofit the architecture
-  to justify an implementation.
+- Before implementing or replacing a component, establish its knowledge owner,
+  skeleton location, public calling contract and allowed change scope. Follow
+  the [change-control and review process](CONTRIBUTING.md#plan-and-review).
 - Use the existing path helpers and `pathlib`. Do not hard-code a contributor's
   home directory, modify `sys.path`, or depend on files outside the checkout
   except explicitly configured private inputs.

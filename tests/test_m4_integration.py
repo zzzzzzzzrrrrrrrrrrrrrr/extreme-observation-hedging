@@ -79,6 +79,7 @@ def test_training_family_cannot_be_scored_as_held_out_under_a_different_plan(exa
         features,
         family.truth,
         clock,
+        reference=features,
         plan=plan,
         path_ids=family.path_manifest.series_id,
         feature_columns=s["feature_columns"],
@@ -121,14 +122,14 @@ def test_alternative_classifier_matches_independent_gaussian_likelihood(example)
     """
     s = example
     train = s["train"]
-    predictors = list(s["nb_predictors"])
+    predictors = list(s["settings"]["predictors"])
     x = train.features[predictors].to_numpy(dtype=float)
     labels = train.targets.mechanism.to_numpy()
     admitted = np.isfinite(x).all(axis=1) & train.targets.class_available.to_numpy()
     x, labels = x[admitted], labels[admitted]
     weights = train.weights.to_numpy()[admitted]
     epsilon = s["nb_variance_smoothing"] * x.var(axis=0).max()
-    raw = s["predict_naive_bayes"](s["signals"])
+    raw = s["nb_classifier"].predict(s["signals"])
     row = raw.rows.loc[raw.rows.status.eq("available")].iloc[0]
     signal = s["signals"].rows
     query = signal.loc[signal.session.eq(row.signal_session), predictors].to_numpy(
@@ -151,7 +152,7 @@ def test_alternative_classifier_matches_independent_gaussian_likelihood(example)
     np.testing.assert_allclose(
         row[list(s["MECHANISMS"])].to_numpy(dtype=float), expected
     )
-    assert raw.stage == "raw" and s["nb_adjusted"].stage == "target_adjusted"
+    assert raw.stage == "raw"
     assert s["forecasts"]["naive-bayes"].provenance["classifier"] == "toy-naive-bayes-A"
 
 

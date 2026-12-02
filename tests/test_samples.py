@@ -1,5 +1,7 @@
 """Hand-aligned supervision on irregular closes and related mechanism paths."""
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -77,6 +79,7 @@ def _sample(x, y, clock, *, first=11, last=19, cutoff=21, plan=None, path_ids=No
         x,
         y,
         clock,
+        reference=x,
         feature_columns=FEATURE_COLUMNS,
         plan=plan or _plan(clock),
         path_ids=path_ids,
@@ -217,7 +220,12 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
         plan=_plan(clock, roles={"F": "training", "G": "tuning"}),
     )
     got = build_samples(
-        x, y, clock, feature_columns=("beta_before", "prior_momentum"), **args
+        x,
+        y,
+        clock,
+        reference=x,
+        feature_columns=("beta_before", "prior_momentum"),
+        **args,
     )
     assert list(got.features) == list(x)
     assert (
@@ -229,6 +237,7 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
             x.assign(shock_start=True),
             y.drop(columns="shock_start"),
             clock,
+            reference=x.assign(shock_start=True),
             feature_columns=("beta_before", "prior_momentum", "shock_start"),
             **args,
         )
@@ -238,6 +247,7 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
                 x.assign(**{key: "leak"}),
                 y,
                 clock,
+                reference=x.assign(**{key: "leak"}),
                 feature_columns=("beta_before", "prior_momentum", key),
                 **args,
             )
@@ -297,6 +307,13 @@ def test_independent_batches_must_agree_with_one_frozen_run():
     a, b, c = (batch(sid, plan) for sid in ["p1", "p2", "p3"])
     _verify([b, c, a], plan=plan, windows=(11, 19, 21))
     assert a.targets.split.unique().tolist() == ["training"]
+    # Published numeric payloads cannot be silently changed before model admission.
+    for field, column in (("features", "beta_before"), ("targets", "future_beta_2")):
+        revised = replace(a)
+        getattr(revised, field).loc[0, column] = 123.0
+        with pytest.raises(ValueError, match="changed after"):
+            _verify([revised, b, c], plan=plan, windows=(11, 19, 21))
+
     with pytest.raises(ValueError, match="frozen"):
         _verify(
             [a, batch("p2", _plan(clock, roles=roles)), c],
@@ -318,6 +335,7 @@ def test_independent_batches_must_agree_with_one_frozen_run():
         x[x.series_id.eq("p2")][["series_id", "session", "beta_before"]],
         y[y.series_id.eq("p2")],
         clock,
+        reference=x[x.series_id.eq("p2")][["series_id", "session", "beta_before"]],
         plan=plan,
         path_ids=["p2"],
         feature_columns=("beta_before",),
@@ -328,7 +346,7 @@ def test_independent_batches_must_agree_with_one_frozen_run():
     with pytest.raises(ValueError, match="columns"):
         _verify([a, alternate, c], plan=plan, windows=(11, 19, 21))
     a.targets.drop(index=a.targets.index[-1], inplace=True)
-    with pytest.raises(ValueError, match="signal keys"):
+    with pytest.raises(ValueError, match="changed after"):
         _verify([a, b, c], plan=plan, windows=(11, 19, 21))
 
 

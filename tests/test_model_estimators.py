@@ -1,6 +1,6 @@
 """Analytic optima and eligibility counterexamples for the M3 baselines."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +10,8 @@ import pytest
 from hedging.domain import MECHANISMS
 from hedging.models.contracts import Experiment, Signals
 from hedging.models.classifier import fit_classifier
+from hedging.models.classifiers import GaussianNaiveBayes, LogisticClassifier
+from hedging.models.regressors import RidgeRegressor
 from hedging.models.direct import fit_direct
 from hedging.models.experts import fit_experts
 from hedging.models.training import prepare_population
@@ -33,7 +35,12 @@ def _features(keys):
 
 
 def _training(
-    *, missing_three=(30,), missing_anchor=(), weights=1.0, extra_feature=None
+    *,
+    missing_three=(30,),
+    missing_anchor=(),
+    weights=1.0,
+    extra_feature=None,
+    separate_anchor=False,
 ):
     """One signal per path, with independent t+2 and t+3 labels on an irregular clock."""
     clock = TradingCalendar([10, 20, 31, 55])
@@ -75,6 +82,11 @@ def _training(
         features[extra_feature] = features.market_excess
         feature_columns = (*FEATURE_COLUMNS, extra_feature)
         specification += "/extended"
+    if separate_anchor:
+        feature_columns = tuple(
+            name for name in feature_columns if name != "beta_before"
+        )
+        specification += "/separate-reference"
     truth = keys.merge(paths[["series_id", "family_id", "mechanism"]], on="series_id")
     intercept = truth.mechanism.map({"N": 0.0, "O": 2.0, "V": 4.0, "B": 6.0})
     truth["true_beta"] = np.where(
@@ -89,9 +101,10 @@ def _training(
         )
     features.attrs["feature_spec_id"] = specification
     samples = build_samples(
-        features,
+        features[["series_id", "session", *feature_columns]],
         truth,
         clock,
+        reference=features,
         feature_columns=feature_columns,
         plan=plan,
         first_signal=10,
@@ -147,7 +160,7 @@ def _direct(population, predictors=("market_volatility",), target=TARGET):
     return fit_direct(
         population,
         predictors=predictors,
-        regularization=1.0,
+        algorithm=RidgeRegressor(1.0),
         model_id="direct-test",
         target_prior=target,
         target_prior_id="target-test",
@@ -161,7 +174,7 @@ def test_multinomial_logit_matches_nonconstant_analytic_regularized_solution():
     model = fit_classifier(
         _training(),
         predictors=["market_excess"],
-        regularization=1 / (4 * np.log(3)),
+        algorithm=LogisticClassifier(1 / (4 * np.log(3))),
         model_id="four-way",
     )
     result = model.predict(_signals())
@@ -184,7 +197,7 @@ def test_classifier_prior_and_raw_intercept_follow_effective_loss_weights():
     model = fit_classifier(
         _training(weights=[1, 1, 2, 2, 3, 3, 4, 4]),
         predictors=["market_volatility"],
-        regularization=2.0,
+        algorithm=LogisticClassifier(2.0),
         model_id="intercept-only",
     )
     expected = {"N": 0.1, "O": 0.2, "V": 0.3, "B": 0.4}
@@ -197,7 +210,10 @@ def test_classifier_prior_and_raw_intercept_follow_effective_loss_weights():
 def test_experts_reconstruct_at_signal_anchor_and_direct_retains_horizon_specific_priors():
     data = _training(weights=[1, 1, 2, 2, 3, 3, 4, 4])
     experts = fit_experts(
-        data, predictors=["market_volatility"], regularization=1, model_id="eight-heads"
+        data,
+        predictors=["market_volatility"],
+        algorithm=RidgeRegressor(1),
+        model_id="eight-heads",
     )
     direct = _direct(data)
     signals = _signals()
@@ -241,7 +257,10 @@ def test_ridge_penalty_uses_mean_loss_and_training_only_standardization():
 def test_no_supported_horizon_expert_and_zero_target_mass():
     data = _training(missing_three=(30, 49))
     model = fit_experts(
-        data, predictors=["market_volatility"], regularization=1, model_id="partial"
+        data,
+        predictors=["market_volatility"],
+        algorithm=RidgeRegressor(1),
+        model_id="partial",
     )
     rows = model.predict(_signals()).rows
     assert rows.loc[rows.horizon.eq(3), "B"].isna().all()
@@ -264,7 +283,10 @@ def test_level_head_retains_available_labels_when_reference_is_unselected_and_mi
     signals = _signals(anchor=(np.nan, np.nan))
     np.testing.assert_allclose(level.predict(signals).rows.beta_level, [2, 2, 4, 4])
     expert = fit_experts(
-        data, predictors=["market_volatility"], regularization=1, model_id="B"
+        data,
+        predictors=["market_volatility"],
+        algorithm=RidgeRegressor(1),
+        model_id="B",
     )
     assert expert.admitted[(2, "B")].empty and expert.admitted[(3, "B")].empty
     assert expert.predict(signals).rows.status.eq("missing_reference").all()
@@ -273,13 +295,52 @@ def test_level_head_retains_available_labels_when_reference_is_unselected_and_mi
     assert anchored.predict(signals).rows.status.eq("missing_features").all()
 
 
+def test_reference_anchor_is_independent_of_the_predictor_schema():
+    data = _training(separate_anchor=True)
+    assert "beta_before" not in data.feature_columns
+    assert data.reference_beta.eq(3).all()
+    signals = replace(
+        _signals(),
+        feature_columns=data.feature_columns,
+        feature_spec_id=data.experiment.feature_spec_id,
+    )
+    without_anchor = replace(signals, rows=signals.rows.drop(columns="beta_before"))
+    classifier = fit_classifier(
+        data,
+        algorithm=LogisticClassifier(1),
+        predictors=("market_excess",),
+        model_id="separate-reference-A",
+    )
+    for model in (classifier, _direct(data)):
+        pd.testing.assert_frame_equal(
+            model.predict(signals).rows, model.predict(without_anchor).rows
+        )
+    experts = fit_experts(
+        data,
+        algorithm=RidgeRegressor(1),
+        predictors=("market_excess",),
+        model_id="separate-reference-B",
+    )
+    shifted = replace(signals, rows=signals.rows.assign(beta_before=9.0))
+    np.testing.assert_allclose(
+        experts.predict(shifted).rows[list(MECHANISMS)],
+        experts.predict(signals).rows[list(MECHANISMS)] + 2.0,
+    )
+    assert all(audit.beta_before.eq(3).all() for audit in experts.admitted.values())
+    with pytest.raises(ValueError, match="explicit reference beta anchor"):
+        experts.predict(without_anchor)
+
+
 def test_missing_signals_keep_the_economic_keys_and_both_horizons():
     data = _training()
     signals = _signals(
         excess=(np.nan, 1.0, 1.0), anchor=(7.0, np.nan, 3.0), sessions=(10, 10, 55)
     )
     classifier = fit_classifier(
-        data, predictors=["market_excess"], regularization=1, model_id="A"
+        data,
+        predictors=["market_excess"],
+        algorithm=LogisticClassifier(1),
+        model_id="A",
     )
     raw = classifier.predict(signals).rows
     assert raw.status.tolist() == ["missing_features", "available", "available"]
@@ -287,7 +348,10 @@ def test_missing_signals_keep_the_economic_keys_and_both_horizons():
     for model, missing_anchor_status in (
         (
             fit_experts(
-                data, predictors=["market_excess"], regularization=1, model_id="B"
+                data,
+                predictors=["market_excess"],
+                algorithm=RidgeRegressor(1),
+                model_id="B",
             ),
             "missing_reference",
         ),
@@ -305,7 +369,11 @@ def test_missing_signals_keep_the_economic_keys_and_both_horizons():
 def test_fitting_rejects_held_out_roles_before_reading_labels():
     for role in ("tuning", "probability_calibration", "final_evaluation"):
         blocked = SimpleNamespace(role=role)
-        for fit in (fit_classifier, fit_experts, _direct):
+        for fit, algorithm in (
+            (fit_classifier, LogisticClassifier(1)),
+            (fit_experts, RidgeRegressor(1)),
+            (_direct, None),
+        ):
             with pytest.raises(ValueError, match="training role"):
                 if fit is _direct:
                     fit(blocked)
@@ -313,7 +381,7 @@ def test_fitting_rejects_held_out_roles_before_reading_labels():
                     fit(
                         blocked,
                         predictors=["market_excess"],
-                        regularization=1,
+                        algorithm=algorithm,
                         model_id="bad-role",
                     )
 
@@ -321,14 +389,22 @@ def test_fitting_rejects_held_out_roles_before_reading_labels():
 def test_later_fits_reject_in_place_change_to_frozen_training_weights():
     data = _training()
     model = fit_classifier(
-        data, predictors=["market_excess"], regularization=1, model_id="A"
+        data,
+        predictors=["market_excess"],
+        algorithm=LogisticClassifier(1),
+        model_id="A",
     )
     assert model.admitted.effective_weight.sum() == 8
     data.weights.iloc[0] = 9.0
     # Without a fresh integrity check, B would accept mass 16 and label that
     # population with exactly the same ID as the classifier's mass-8 fit.
     with pytest.raises(ValueError):
-        fit_experts(data, predictors=["market_excess"], regularization=1, model_id="B")
+        fit_experts(
+            data,
+            predictors=["market_excess"],
+            algorithm=RidgeRegressor(1),
+            model_id="B",
+        )
 
 
 def test_explicit_feature_extension_reaches_all_fitters_without_shared_algorithm_changes():
@@ -338,9 +414,14 @@ def test_explicit_feature_extension_reaches_all_fitters_without_shared_algorithm
     data = _training(extra_feature=name)
     signals = _signals(extra_feature=name)
     classifier = fit_classifier(
-        data, predictors=[name], regularization=1 / (4 * np.log(3)), model_id="new-A"
+        data,
+        predictors=[name],
+        algorithm=LogisticClassifier(1 / (4 * np.log(3))),
+        model_id="new-A",
     )
-    experts = fit_experts(data, predictors=[name], regularization=1, model_id="new-B")
+    experts = fit_experts(
+        data, predictors=[name], algorithm=RidgeRegressor(1), model_id="new-B"
+    )
     direct = _direct(data, predictors=[name], target=dict.fromkeys(MECHANISMS, 0.25))
     np.testing.assert_allclose(
         classifier.predict(signals).rows[list(MECHANISMS)],
@@ -368,3 +449,110 @@ def test_explicit_feature_extension_reaches_all_fitters_without_shared_algorithm
     data.features.loc[0, name] = 99
     with pytest.raises(ValueError, match="changed"):
         data.verify()
+
+
+@dataclass(frozen=True)
+class _ConstantPrediction:
+    value: float
+
+    def predict(self, x):
+        return np.full(len(x), self.value)
+
+
+@dataclass(frozen=True)
+class _WeightedMean:
+    offset: float = 0.0
+
+    def fit(self, x, y, *, sample_weight):
+        return _ConstantPrediction(
+            float(np.average(y, weights=sample_weight)) + self.offset
+        )
+
+
+def test_regressors_replace_individual_state_horizons_and_direct_heads():
+    data = _training(weights=[1, 3, 2, 2, 3, 3, 4, 0])
+    signals = _signals()
+    choices = {
+        (horizon, state): RidgeRegressor(1)
+        for horizon in (2, 3)
+        for state in MECHANISMS
+    }
+    choices[(2, "B")] = _WeightedMean(11)
+    choices[(3, "N")] = _WeightedMean(-2)
+    experts = fit_experts(
+        data, algorithm=choices, predictors=("market_volatility",), model_id="mixed-B"
+    )
+    rows = experts.predict(signals).rows
+    np.testing.assert_allclose(
+        rows.loc[rows.horizon.eq(2), list(MECHANISMS)], [[5, 6, 8, 19]] * 2
+    )
+    np.testing.assert_allclose(
+        rows.loc[rows.horizon.eq(3), list(MECHANISMS)], [[4, 8, 10, 12]] * 2
+    )
+    assert experts.admitted[(2, "B")].effective_weight.tolist() == [0, 4]
+    direct = fit_direct(
+        data,
+        algorithm={2: _WeightedMean(0.5), 3: RidgeRegressor(1)},
+        predictors=("market_volatility",),
+        model_id="mixed-direct",
+        target_prior=TARGET,
+        target_prior_id="hand-target",
+    )
+    direct_rows = direct.predict(signals).rows
+    # Horizon 2 weighted state means are 1,2,4,4. The target mean is 2.2.
+    np.testing.assert_allclose(direct_rows.beta_level, [2.7, 2.7, 4, 4])
+    assert direct.admitted[2].groupby("mechanism").effective_weight.sum().to_dict() == (
+        pytest.approx(TARGET)
+    )
+    with pytest.raises(ValueError, match="each state and horizon"):
+        fit_experts(
+            data,
+            algorithm={(2, "B"): _WeightedMean()},
+            predictors=("market_volatility",),
+            model_id="incomplete-B",
+        )
+    with pytest.raises(ValueError, match="each horizon"):
+        fit_direct(
+            data,
+            algorithm={2: _WeightedMean()},
+            predictors=("market_volatility",),
+            model_id="incomplete-direct",
+            target_prior=TARGET,
+            target_prior_id="hand-target",
+        )
+
+
+def test_gaussian_classifier_preserves_weighted_law_and_ignores_zero_weight_extremes():
+    # Both members of each class have identical, informative x. The Gaussian
+    # variance floor is .25*Var(x)=.25; odds for wrong-group classes are exp(-8).
+    config = GaussianNaiveBayes(var_smoothing=0.25)
+    expected_prior = {"N": 0.1, "O": 0.2, "V": 0.3, "B": 0.4}
+    fitted = fit_classifier(
+        _training(weights=[1, 1, 2, 2, 3, 3, 4, 4]),
+        algorithm=config,
+        predictors=("market_excess",),
+        model_id="weighted-NB",
+    )
+    raw = fitted.predict(_signals()).rows
+    expected = np.array(
+        [
+            [0.1, 0.2, 0.3 * np.exp(-8), 0.4 * np.exp(-8)],
+            [0.1 * np.exp(-8), 0.2 * np.exp(-8), 0.3, 0.4],
+        ]
+    )
+    expected /= expected.sum(axis=1, keepdims=True)
+    np.testing.assert_allclose(raw[list(MECHANISMS)], expected, rtol=1e-12)
+    assert fitted.training_prior == pytest.approx(expected_prior)
+    # An excluded outlier must not enter GaussianNB's unweighted smoothing variance.
+    x = np.array([[-1.0], [-1.0], [1.0], [1.0]])
+    labels = np.array(MECHANISMS)
+    first = config.fit(x, labels, sample_weight=np.ones(4))
+    with_outlier = config.fit(
+        np.concatenate((x, [[1e6]])),
+        np.concatenate((labels, ["N"])),
+        sample_weight=np.array([100, 100, 100, 100, 0]),
+    )
+    for state in MECHANISMS:
+        np.testing.assert_allclose(
+            first.predict(x)[state], with_outlier.predict(x)[state]
+        )

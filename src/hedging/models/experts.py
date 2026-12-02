@@ -1,14 +1,20 @@
 """Horizon- and mechanism-specific beta corrections published as beta levels."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from hedging.domain import MECHANISMS
-from ._fitting import _admitted, _fit_inputs, _horizon_labels, _prediction_grid, _ridge
-from .contracts import Experiment, ExpertLevels, Signals, observable_matrix
+from ._fitting import _admitted, _fit_inputs, _horizon_labels, _prediction_grid
+from .contracts import (
+    Experiment,
+    ExpertLevels,
+    RegressorAlgorithm,
+    RegressorPredictor,
+    Signals,
+)
 
 if TYPE_CHECKING:
     from .training import TrainingPopulation
@@ -22,8 +28,8 @@ class FittedExperts:
     training_population_id: str
     model_id: str
     predictors: tuple[str, ...]
-    regularization: float
-    heads: dict
+    algorithms: Mapping[tuple[int, str], RegressorAlgorithm]
+    _heads: Mapping[tuple[int, str], RegressorPredictor | None]
     admitted: dict
     feature_columns: tuple[str, ...] = field(kw_only=True)
 
@@ -32,14 +38,14 @@ class FittedExperts:
         grid, x, positions = _prediction_grid(
             signals, self.predictors, self.experiment, self.feature_columns
         )
-        anchor = observable_matrix(
-            signals.rows, ("beta_before",), feature_columns=self.feature_columns
-        )[positions, 0]
+        anchor = signals.reference_beta.to_numpy(dtype=float, na_value=np.nan)[
+            positions
+        ]
         grid.loc[grid.target_session.notna() & ~np.isfinite(anchor), "status"] = (
             "missing_reference"
         )
         grid[list(MECHANISMS)] = np.nan
-        for (horizon, state), head in self.heads.items():
+        for (horizon, state), head in self._heads.items():
             mask = (
                 grid["status"].eq("available") & grid["horizon"].eq(horizon)
             ).to_numpy()
@@ -59,21 +65,23 @@ class FittedExperts:
 def fit_experts(
     population: "TrainingPopulation",
     *,
+    algorithm: RegressorAlgorithm | Mapping[tuple[int, str], RegressorAlgorithm],
     predictors: Iterable[str],
-    regularization: float,
     model_id: str,
 ) -> FittedExperts:
-    """Fit eight independent standardized ridge heads to future beta minus beta_before."""
-    predictors = tuple(predictors)
-    x, labels, weights, complete = _fit_inputs(
-        population, predictors, regularization, model_id
+    """Fit independent corrections with one configuration or explicit state/horizon choices."""
+    keys = {(horizon, state) for horizon in (2, 3) for state in MECHANISMS}
+    algorithms = (
+        dict(algorithm)
+        if isinstance(algorithm, Mapping)
+        else dict.fromkeys(keys, algorithm)
     )
+    if set(algorithms) != keys:
+        raise ValueError("Specify an expert algorithm for each state and horizon")
+    predictors = tuple(predictors)
+    x, labels, weights, complete = _fit_inputs(population, predictors, model_id)
     heads, admitted = {}, {}
-    anchor = observable_matrix(
-        population.features,
-        ("beta_before",),
-        feature_columns=population.feature_columns,
-    )[:, 0]
+    anchor = population.reference_beta.to_numpy(dtype=float, na_value=np.nan)
     reference = population.targets.reference_available.to_numpy(dtype=bool)
     if not np.array_equal(reference, np.isfinite(anchor)):
         raise ValueError(
@@ -84,10 +92,12 @@ def fit_experts(
         for state in MECHANISMS:
             mask = ready & (labels == state)
             key = (horizon, state)
-            admitted[key] = _admitted(population, mask, weights[mask], horizon)
+            admitted[key] = _admitted(
+                population, mask, weights[mask], horizon, reference=anchor[mask]
+            )
             heads[key] = (
-                _ridge(
-                    x[mask], level[mask] - anchor[mask], weights[mask], regularization
+                algorithms[key].fit(
+                    x[mask], level[mask] - anchor[mask], sample_weight=weights[mask]
                 )
                 if (weights[mask] > 0).any()
                 else None
@@ -97,7 +107,7 @@ def fit_experts(
         population.population_id,
         model_id,
         predictors,
-        regularization,
+        algorithms,
         heads,
         admitted,
         feature_columns=population.feature_columns,

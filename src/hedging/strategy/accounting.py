@@ -251,6 +251,7 @@ class Instruction:
     strategy_id: str
     source_id: str
     clock_id: str
+    limits: tuple[float, float]
 
     def __post_init__(self):
         if self.series_id == self.hedge_id or None in (self.series_id, self.hedge_id):
@@ -267,6 +268,13 @@ class Instruction:
         if not isinstance(self.status, str) or not self.status.strip():
             raise ValueError("Supply instruction availability")
         _finite(self.band, "trading band", minimum=0)
+        if len(self.limits) != 2:
+            raise ValueError("Declare both instruction limits")
+        lo, hi = self.limits
+        _finite(lo, "lower instruction limit")
+        _finite(hi, "upper instruction limit")
+        if lo > hi:
+            raise ValueError("Instruction limits are reversed")
         if self.target_ratio is not None:
             _finite(self.target_ratio, "target hedge ratio")
         if (self.target_ratio is not None) != (self.status == "available"):

@@ -13,6 +13,8 @@ from hedging.models import Experiment, Signals
 from hedging.models.combination import combine_forecasts
 from hedging.models.contracts import Probabilities
 from hedging.models.classifier import fit_classifier
+from hedging.models.classifiers import GaussianNaiveBayes, LogisticClassifier
+from hedging.models.regressors import RidgeRegressor
 from hedging.models.direct import fit_direct
 from hedging.models.experts import fit_experts
 from hedging.models.probabilities import adjust_prior, fit_temperature
@@ -49,6 +51,7 @@ def example():
             features,
             family.truth,
             family.history.calendar,
+            reference=features,
             plan=plan,
             path_ids=family.path_manifest.series_id,
             feature_columns=FEATURE_COLUMNS,
@@ -68,18 +71,27 @@ def example():
     return scope, populations, batches
 
 
+@pytest.mark.parametrize(
+    "algorithm", [LogisticClassifier(0.2), GaussianNaiveBayes(1e-9)]
+)
 def test_independent_family_chain_then_infer_using_only_real_format_observations(
     example,
+    algorithm,
 ):
     scope, pops, _ = example
     train = pops["training"]
     calibration = pops["probability_calibration"]
     target = {"N": 0.4, "O": 0.25, "V": 0.25, "B": 0.1}
-    candidates = dict(predictors=("market_excess", "beta_before"), regularization=0.2)
-    classifier = fit_classifier(train, model_id="synthetic-A", **candidates)
-    experts = fit_experts(train, model_id="synthetic-B", **candidates)
+    candidates = dict(predictors=("market_excess", "beta_before"))
+    classifier = fit_classifier(
+        train, algorithm=algorithm, model_id="synthetic-A", **candidates
+    )
+    experts = fit_experts(
+        train, algorithm=RidgeRegressor(0.2), model_id="synthetic-B", **candidates
+    )
     direct = fit_direct(
         train,
+        algorithm=RidgeRegressor(0.2),
         model_id="synthetic-direct",
         target_prior=target,
         target_prior_id="toy-target",
@@ -159,7 +171,9 @@ def test_independent_family_chain_then_infer_using_only_real_format_observations
     }
     for role in ("tuning", "probability_calibration", "final_evaluation"):
         with pytest.raises(ValueError, match="training"):
-            fit_classifier(pops[role], model_id="wrong", **candidates)
+            fit_classifier(
+                pops[role], algorithm=algorithm, model_id="wrong", **candidates
+            )
     with pytest.raises(ValueError, match="calibration"):
         fit_temperature(
             train,
@@ -284,7 +298,7 @@ def test_signal_delivery_hides_metadata_and_calibration_uses_exact_scored_inputs
     fitted = fit_classifier(
         pops["training"],
         predictors=("market_excess",),
-        regularization=0.3,
+        algorithm=LogisticClassifier(0.3),
         model_id="test-A",
     )
     other = clean.rows.copy()
@@ -330,7 +344,7 @@ def test_calibration_is_invariant_to_disjoint_delivery_shards(example):
     a = fit_classifier(
         pops["training"],
         predictors=("market_excess",),
-        regularization=0.4,
+        algorithm=LogisticClassifier(0.4),
         model_id="shard-A",
     )
     spec = dict(calibrator_id="T", temperature_bounds=(0.3, 3.0), alignment="verify")
@@ -347,7 +361,7 @@ def test_calibration_only_publishes_named_mass_on_its_declared_support(example):
     model = fit_classifier(
         pops["training"],
         predictors=("market_excess",),
-        regularization=1.0,
+        algorithm=LogisticClassifier(1.0),
         model_id="test-probability",
     )
     raw = model.predict(pop.signals()[0])

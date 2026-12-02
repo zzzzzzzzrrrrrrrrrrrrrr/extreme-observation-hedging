@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields
 import hashlib
 from numbers import Real
-import pickle
+from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -13,6 +13,7 @@ import pandas as pd
 
 from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar
+from hedging.domain.artifacts import content_digest
 from hedging.reference import FEATURE_COLUMNS
 
 __all__ = [
@@ -26,10 +27,42 @@ __all__ = [
     "probability_vector",
     "check_prediction_spec",
     "forecast_grid",
+    "ClassifierAlgorithm",
+    "ClassifierPredictor",
+    "RegressorAlgorithm",
+    "RegressorPredictor",
 ]
 
 _KEYS = ["series_id", "signal_session"]
 _HKEYS = [*_KEYS, "horizon"]
+
+
+class ClassifierPredictor(Protocol):
+    def predict(self, x: NDArray[np.float64]) -> Mapping[str, NDArray[np.float64]]: ...
+
+
+class ClassifierAlgorithm(Protocol):
+    def fit(
+        self,
+        x: NDArray[np.float64],
+        y: NDArray,
+        *,
+        sample_weight: NDArray[np.float64],
+    ) -> ClassifierPredictor: ...
+
+
+class RegressorPredictor(Protocol):
+    def predict(self, x: NDArray[np.float64]) -> NDArray[np.float64]: ...
+
+
+class RegressorAlgorithm(Protocol):
+    def fit(
+        self,
+        x: NDArray[np.float64],
+        y: NDArray[np.float64],
+        *,
+        sample_weight: NDArray[np.float64],
+    ) -> RegressorPredictor: ...
 
 
 def _name(value):
@@ -200,12 +233,15 @@ class Signals:
         if (
             frame.empty
             or not frame.columns.is_unique
-            or set(frame) != {"series_id", "session", *schema}
+            or not {"series_id", "session", *schema} <= set(frame)
+            or not set(frame) <= {"series_id", "session", *schema, "beta_before"}
         ):
             raise ValueError(
                 "Signals require only keys and the full observable feature schema"
             )
         observable_matrix(frame, schema, feature_columns=schema)
+        if "beta_before" in frame and "beta_before" not in schema:
+            observable_matrix(frame, ["beta_before"], feature_columns=("beta_before",))
         fields = {"generation_id", "dgp_id", "dgp_version"}
         present = fields.intersection(frame.attrs)
         if present and (
@@ -242,9 +278,17 @@ class Signals:
         object.__setattr__(self, "_content_id", self._digest())
 
     def _digest(self) -> str:
-        canonical = self.rows[
-            ["series_id", "session", *self.feature_columns]
-        ].sort_values(["series_id", "session"])
+        columns = list(
+            dict.fromkeys(
+                [
+                    *self.feature_columns,
+                    *(["beta_before"] if "beta_before" in self.rows else []),
+                ]
+            )
+        )
+        canonical = self.rows[["series_id", "session", *columns]].sort_values(
+            ["series_id", "session"]
+        )
         hashes = pd.util.hash_pandas_object(canonical, index=False).to_numpy(
             dtype="<u8"
         )
@@ -258,7 +302,9 @@ class Signals:
 
     def verify(self) -> None:
         if (
-            set(self.rows) != {"series_id", "session", *self.feature_columns}
+            not {"series_id", "session", *self.feature_columns} <= set(self.rows)
+            or not set(self.rows)
+            <= {"series_id", "session", *self.feature_columns, "beta_before"}
             or not self.rows.columns.is_unique
             or self.rows.attrs != self._source_metadata
             or self._digest() != self._content_id
@@ -266,6 +312,15 @@ class Signals:
             raise ValueError(
                 "Observable signal delivery changed after binding its source"
             )
+
+    @property
+    def reference_beta(self) -> pd.Series:
+        """Observable correction/revision anchor; not an implicit predictor."""
+        if "beta_before" not in self.rows:
+            raise ValueError(
+                "This research operation requires an explicit reference beta anchor"
+            )
+        return self.rows["beta_before"]
 
     @property
     def identity(self):
@@ -396,19 +451,7 @@ def _prediction_digest(artifact) -> str:
     for item in fields(artifact):
         if item.name not in {"rows", "signals"}:
             parts.extend((item.name, getattr(artifact, item.name)))
-    parts.extend((tuple(rows.columns), tuple(map(str, rows.dtypes)), rows.attrs))
-    digest = hashlib.sha256()
-    # Serialize each component separately: pickle memoization across schema names
-    # and stored metadata would bind incidental object sharing after a reload.
-    # Bytes are only hashed, never loaded here; nested metadata remains covered.
-    for part in parts:
-        encoded = pickle.dumps(part, protocol=5)
-        digest.update(len(encoded).to_bytes(8, "big"))
-        digest.update(encoded)
-    digest.update(
-        pd.util.hash_pandas_object(rows, index=True).to_numpy("<u8").tobytes()
-    )
-    return digest.hexdigest()
+    return content_digest(*parts, rows)
 
 
 def _verify_prediction(artifact) -> None:
