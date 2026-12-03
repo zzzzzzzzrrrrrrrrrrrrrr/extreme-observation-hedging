@@ -1,5 +1,4 @@
-"""Shared invocation and delivery boundaries for configured family generators."""
+"""Notebook entry points for the public simulation contract."""
 
-from .api import FamilyGenerator, FamilyRequest, SimulationOutput, run_monte_carlo
-
-__all__ = ["SimulationOutput", "FamilyRequest", "FamilyGenerator", "run_monte_carlo"]
+from .api import *  # noqa: F403 - publish exactly the names declared by api
+from .api import __all__ as __all__

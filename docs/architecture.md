@@ -43,7 +43,10 @@ scripts/                   operational checks and data audit entry points
 tests/                     contracts, independent examples and integration
 ```
 
-Package roots selectively export common entry points. Symbols declared in a
+For Reference, Features, Simulation and Models, `api` owns the shared contracts
+and their validation. Simulation also owns the generator-independent Monte Carlo
+runner in `api`. The package root re-exports common names for notebooks. Both
+import paths resolve to the same objects. Symbols declared in a
 public module's `__all__` may also be imported through that module's path; an
 algorithm need not be re-exported at the package root. Underscored helpers,
 private attributes and fitted estimator internals are not cross-owner APIs.
@@ -140,8 +143,8 @@ Python imports point from a consumer to the public contracts it needs:
   Inference cannot import truth, generators or training assembly.
 - Role lifecycles use prediction/algorithm contracts and fitting helpers, never
   concrete algorithms. Algorithm owners are independent, including siblings in
-  a role package. Monte Carlo uses generator contracts, not concrete laws; a DGP
-  composes innovation/mechanism public interfaces. Private helpers stay local.
+  a role package. Monte Carlo calls the supplied generator through `FamilyGenerator`.
+  The Gaussian method composes its own innovations and state mechanisms.
 - Probability calibration and combination use prediction records, not fitted
   algorithms. Decision uses forecast contracts. Execution and Ledger each use
   accounting records and cannot import or call each other.

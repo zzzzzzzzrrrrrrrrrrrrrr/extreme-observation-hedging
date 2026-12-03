@@ -224,10 +224,15 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
         y,
         clock,
         reference=x,
-        feature_columns=("beta_before", "prior_momentum"),
+        feature_columns=("prior_momentum", "beta_before"),
         **args,
     )
-    assert list(got.features) == list(x)
+    assert list(got.features) == [
+        "series_id",
+        "session",
+        "prior_momentum",
+        "beta_before",
+    ]
     assert (
         got.targets.query("series_id == 'p1' and session == 11").future_beta_2.item()
         == 4.0
@@ -241,7 +246,7 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
             feature_columns=("beta_before", "prior_momentum", "shock_start"),
             **args,
         )
-    for key in ("dgp_id", "dgp_version", "innovation_group_id"):
+    for key in ("dgp_id", "dgp_version", "innovation_group_id", "signal_session"):
         with pytest.raises(ValueError, match="metadata"):
             build_samples(
                 x.assign(**{key: "leak"}),
@@ -251,6 +256,23 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
                 feature_columns=("beta_before", "prior_momentum", key),
                 **args,
             )
+
+
+@pytest.mark.parametrize("unordered", [set, frozenset])
+def test_sample_entry_rejects_unordered_feature_columns(unordered):
+    x, y, clock = _paths()
+    with pytest.raises(ValueError, match="ordered"):
+        build_samples(
+            x,
+            y,
+            clock,
+            reference=x,
+            feature_columns=unordered(FEATURE_COLUMNS),
+            plan=_plan(clock),
+            first_signal=11,
+            last_signal=14,
+            last_target=21,
+        )
 
 
 def _verify(batches, *, plan, windows, path_ids=None):

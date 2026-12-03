@@ -249,7 +249,7 @@ def build_samples(
     calendar: TradingCalendar,
     *,
     reference: pd.DataFrame,
-    feature_columns: tuple[str, ...],
+    feature_columns: Iterable[str],
     plan: SamplePlan,
     path_ids=None,
     first_signal,
@@ -292,7 +292,7 @@ def build_samples(
     if not isinstance(spec, str) or not spec.strip():
         raise ValueError("Missing feature specification on the feature artifact")
     # A projected truth table may also carry generator-specific supervision fields.
-    names = validate_feature_columns(tuple(feature_columns), reserved=truth.columns)
+    names = validate_feature_columns(feature_columns, reserved=truth.columns)
     signal_columns = [*_KEYS, *names]
     if not features.columns.is_unique or set(features.columns) != set(signal_columns):
         raise ValueError("Expected only signal keys and the common feature columns")

@@ -35,7 +35,8 @@ class ReferenceSpecification:
 class ReferenceResult:
     """Keyed estimates within an authorized history; next_session is schedule only.
 
-    A reader specifies its required estimates and coverage. Methods may retain
+    The delivery owns a pandas deep copy of the producer's table. A reader
+    specifies its required estimates and coverage. Methods may retain
     additional diagnostic columns and publish a subset of the authorized keys.
     """
 
@@ -65,7 +66,7 @@ class ReferenceResult:
                 )
             object.__setattr__(self, "next_session", following)
 
-        rows = self.rows
+        rows = self.rows.copy(deep=True)
         keys = ["series_id", "session"]
         if not rows.columns.is_unique or not set(keys).issubset(rows):
             raise ValueError(
@@ -73,7 +74,7 @@ class ReferenceResult:
             )
         # Apply the same label rules to independently supplied dates or integer widths.
         if not rows.empty and rows.session.dtype != sessions.dtype:
-            rows = rows.assign(session=rows.session.map(clock.label))
+            rows["session"] = rows.session.map(clock.label)
         ids = pd.Index(rows.series_id.unique())
         expected_ids = history.series_ids
         if (

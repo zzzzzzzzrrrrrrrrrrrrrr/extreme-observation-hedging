@@ -19,7 +19,7 @@ FEATURE_COLUMNS = (
 
 
 def validate_feature_columns(
-    feature_columns: Iterable[str], *, reserved: Iterable[str] = ("signal_session",)
+    feature_columns: Iterable[str], *, reserved: Iterable[str] = ()
 ) -> tuple[str, ...]:
     """Validate declared observables without importing simulation or supervision."""
     if isinstance(feature_columns, (str, set, frozenset, Mapping)):
@@ -29,6 +29,7 @@ def validate_feature_columns(
         *reserved,
         "series_id",
         "session",
+        "signal_session",
         "true_beta",
         "mechanism",
         "family_id",

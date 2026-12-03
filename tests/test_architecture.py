@@ -18,12 +18,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 REAL_DATA = "hedging.real_data"
 SIM = "hedging.simulation"
 DOMAIN = "hedging.domain"
-OBS = f"{DOMAIN}.observations"
-STATES = f"{DOMAIN}.mechanisms"
-PANEL = f"{REAL_DATA}.panel"
-ACQUISITION = f"{REAL_DATA}.wrds_cohort"
 SIM_API = f"{SIM}.api"
-CONTRACTS = f"{SIM_API}.contracts"
 GAUSSIAN = f"{SIM}.methods.gaussian"
 REFERENCE = "hedging.reference"
 FEATURES = "hedging.features"
@@ -39,98 +34,79 @@ MODEL_ROLES = {
     "reference_forecast",
 }
 STRATEGY = "hedging.strategy"
-DECISION = f"{STRATEGY}.decision"
-REPLAY = f"{STRATEGY}.replay"
 EVALUATION = "hedging.evaluation"
-COVERAGE = f"{EVALUATION}.coverage"
-INFERENCE = f"{EVALUATION}.inference"
 
-# Facades publish the owner's original objects without wrapping calculations.
-OBSERVATION_API = [
-    "ObservationHistory",
-    "PairSelection",
-    "TradingCalendar",
-    "prepare_observations",
+# Promised import paths. The files implementing these names may change.
+SIMULATION_EXPORTS = [
+    "SimulationOutput",
+    "FamilyRequest",
+    "FamilyGenerator",
+    "run_monte_carlo",
 ]
-FACADE_OWNERS = {
-    DOMAIN: {STATES: ["MECHANISMS"], OBS: OBSERVATION_API},
-    REFERENCE: {f"{REFERENCE}.api": ["ReferenceResult", "ReferenceSpecification"]},
-    FEATURES: {f"{FEATURES}.api": ["FEATURE_COLUMNS", "validate_feature_columns"]},
-    MODELS: {
-        MODEL_API: [
-            "Experiment",
-            "Signals",
-            "ReferenceInputs",
-            "Probabilities",
-            "ExpertLevels",
-            "Forecasts",
-        ],
-    },
-    MODEL_API: {
-        f"{MODEL_API}.inputs": [
-            "Experiment",
-            "Signals",
-            "ReferenceInputs",
-            "forecast_grid",
-            "check_prediction_spec",
-            "observable_matrix",
-        ],
-        f"{MODEL_API}.probabilities": ["Probabilities", "probability_vector"],
-        f"{MODEL_API}.expert_levels": ["ExpertLevels"],
-        f"{MODEL_API}.forecasts": ["Forecasts"],
-    },
-    STRATEGY: {
-        DECISION: ["hedge_instructions", "revision_targets"],
-        REPLAY: ["replay_shares", "replay_returns"],
-    },
-    EVALUATION: {
-        COVERAGE: ["expected_sessions", "reconcile"],
-        f"{EVALUATION}.revisions": [
-            "expected_event_keys",
-            "paired_event_losses",
-            "score_revisions",
-            "select_events",
-        ],
-        f"{EVALUATION}.forecasts": ["evaluate_beta_forecasts"],
-        f"{EVALUATION}.replays": ["evaluate_replays"],
-        INFERENCE: ["calendar_block_interval", "family_interval"],
-    },
-    REAL_DATA: {
-        PANEL: ["CizPreparation", "prepare_ciz_observations", "load_study_observations"]
-    },
-    SIM: {
-        SIM_API: [
-            "SimulationOutput",
-            "FamilyRequest",
-            "FamilyGenerator",
-            "run_monte_carlo",
-        ]
-    },
-    SIM_API: {
-        CONTRACTS: ["SimulationOutput"],
-        f"{SIM_API}.monte_carlo": [
-            "FamilyRequest",
-            "FamilyGenerator",
-            "run_monte_carlo",
-        ],
-    },
-    "finance_data_access": {
-        "finance_data_access.clients": ["DataAccess"],
-        "finance_data_access.config": [
-            "Settings",
-            "WRDSConfig",
-            "LSEGConfig",
-            "DatabentoConfig",
-        ],
-        "finance_data_access.databento": ["DatabentoAdapter"],
-        "finance_data_access.lseg": ["LSEGAdapter"],
-        "finance_data_access.wrds": ["WRDSAdapter"],
-        "finance_data_access.errors": [
-            "ConfigurationError",
-            "DataAccessError",
-            "UnsupportedOperationError",
-        ],
-    },
+MODEL_EXPORTS = [
+    "Experiment",
+    "Signals",
+    "ReferenceInputs",
+    "Probabilities",
+    "ExpertLevels",
+    "Forecasts",
+]
+PUBLIC_EXPORTS = {
+    DOMAIN: [
+        "MECHANISMS",
+        "ObservationHistory",
+        "PairSelection",
+        "TradingCalendar",
+        "prepare_observations",
+    ],
+    REFERENCE: ["ReferenceResult", "ReferenceSpecification"],
+    FEATURES: ["FEATURE_COLUMNS", "validate_feature_columns"],
+    MODELS: MODEL_EXPORTS,
+    MODEL_API: [
+        *MODEL_EXPORTS,
+        "forecast_grid",
+        "check_prediction_spec",
+        "observable_matrix",
+        "probability_vector",
+    ],
+    SIM: SIMULATION_EXPORTS,
+    SIM_API: SIMULATION_EXPORTS,
+    STRATEGY: [
+        "hedge_instructions",
+        "revision_targets",
+        "replay_shares",
+        "replay_returns",
+    ],
+    EVALUATION: [
+        "expected_sessions",
+        "reconcile",
+        "expected_event_keys",
+        "paired_event_losses",
+        "score_revisions",
+        "select_events",
+        "evaluate_beta_forecasts",
+        "evaluate_replays",
+        "calendar_block_interval",
+        "family_interval",
+    ],
+    REAL_DATA: [
+        "CizPreparation",
+        "prepare_ciz_observations",
+        "load_study_observations",
+    ],
+    "finance_data_access": [
+        "DataAccess",
+        "Settings",
+        "WRDSConfig",
+        "LSEGConfig",
+        "DatabentoConfig",
+        "DatabentoAdapter",
+        "LSEGAdapter",
+        "WRDSAdapter",
+        "ConfigurationError",
+        "DataAccessError",
+        "UnsupportedOperationError",
+    ],
 }
 
 
@@ -160,12 +136,22 @@ def _subsystem(name):
     return ".".join(name.split(".")[:2])
 
 
-def _exports(tree):
-    for node in tree.body:
+def _exports(module, trees):
+    for node in trees[module].body:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
         ):
             return set(ast.literal_eval(node.value))
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 1
+            and f"{module}.{node.module}" in trees
+            and any(
+                n.name == "__all__" and n.asname in {None, "__all__"}
+                for n in node.names
+            )
+        ):
+            return _exports(f"{module}.{node.module}", trees)
     return None
 
 
@@ -210,8 +196,13 @@ def _public_access(module, path, trees):
             return
         if owner not in trees or _subsystem(module) == _subsystem(owner):
             return
-        exports = _exports(trees[owner])
-        assert exports is not None and symbol in exports, (
+        exports = _exports(owner, trees)
+        republishes_api = (
+            path.name == "__init__.py"
+            and owner == f"{module}.api"
+            and symbol in {"*", "__all__"}
+        )
+        assert exports is not None and (symbol in exports or republishes_api), (
             module,
             owner,
             symbol,
@@ -433,6 +424,38 @@ def test_exact_module_graph_is_acyclic():
     )
 
 
+def test_share_replay_books_every_close_through_the_public_ledger(monkeypatch):
+    from hedging.domain import TradingCalendar
+    from hedging.strategy.ledger import Ledger
+    from test_execution_ledger import close, policy, price, replay, signals
+
+    committed = []
+
+    class PublicLedger:
+        __slots__ = ("__account",)
+
+        def __init__(self, *args, **kwargs):
+            self.__account = Ledger(*args, **kwargs)
+
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(self.__account, name)
+
+        def book(self, result):
+            row = self.__account.book(result)
+            committed.append(row["session"])
+            return row
+
+    monkeypatch.setattr("hedging.strategy.replay.Ledger", PublicLedger)
+    clock = TradingCalendar([10, 11, 12, 13])
+    market = [close(s, price(10, tradable=s != 12), price(20)) for s in clock.sessions]
+    decisions = signals(clock, [(10, 1.0), (11, 0.0), (12, None)], band=0)
+    rows = replay(clock, market, decisions, policy(), liquidation_session=13)
+    assert committed == list(clock.sessions)
+    assert rows.hedge_shares.tolist() == [2.5, 5.0, 5.0, 0.0]
+
+
 def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_path):
     # Exercise this project's declarations, including root-facade re-exports,
     # rather than reproducing Import Linter's implementation in our own tests.
@@ -590,11 +613,11 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
 _IMPORT_PROBE = """
 import importlib, json, os, pathlib, sys
 
-entry, checkout, owners, candidate_owners = sys.argv[1:]
+entry, checkout, expected_names, api_path, candidate_owners = sys.argv[1:]
 candidate_owners = set(json.loads(candidate_owners))
 repo = pathlib.Path(checkout).parent
 sys.path.insert(0, checkout)
-owners = json.loads(owners)
+expected_names = json.loads(expected_names)
 blocked = []
 guarding = True
 def check_import(event, args):
@@ -636,19 +659,19 @@ if len(children) > 1:
     assert not children.intersection(loaded_project()), (entry, "eager candidate import", children)
 if entry in {"hedging", "hedging.paths", "hedging.domain", "hedging.domain.mechanisms", "hedging.strategy", "hedging.strategy.accounting", "hedging.strategy.execution", "hedging.strategy.ledger"}:
     assert not {"numpy", "pandas", "sklearn"}.intersection(sys.modules), entry
-if hasattr(module, "__all__") or owners:
+if entry == "hedging" or expected_names or hasattr(module, "__all__"):
     names = module.__all__
     assert len(set(names)) == len(names) and all(n and not n.startswith("_") for n in names)
     if entry == "hedging":
         assert not names
     for name in names:
         getattr(module, name)
-    if owners:
-        assert set(names) == {name for values in owners.values() for name in values}
-        for owner, names in owners.items():
-            source = importlib.import_module(owner)
-            for name in names:
-                assert getattr(module, name) is getattr(source, name), (entry, name, owner)
+    if expected_names:
+        assert set(expected_names) <= set(names), (entry, names, expected_names)
+    if api_path:
+        api = importlib.import_module(api_path)
+        for name in expected_names:
+            assert getattr(module, name) is getattr(api, name), (entry, name, api_path)
 sys.setprofile(None)
 guarding = False
 assert not blocked, (entry, blocked)
@@ -704,7 +727,8 @@ def test_module_imports_from_checkout_without_side_effects(entry):
             _IMPORT_PROBE,
             entry,
             str(SRC),
-            json.dumps(FACADE_OWNERS.get(entry, {})),
+            json.dumps(PUBLIC_EXPORTS.get(entry, [])),
+            f"{entry}.api" if entry in {REFERENCE, FEATURES, SIM, MODELS} else "",
             json.dumps(sorted(_candidate_owners())),
         ],
         check=True,

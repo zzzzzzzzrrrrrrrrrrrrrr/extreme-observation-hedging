@@ -157,12 +157,14 @@ Custom components declare their DGP identity/version and `component_settings`;
 those settings identify configurations even if realized paths happen to coincide.
 Primitive innovation groups remain paired across compatible variants.
 
-`ReferenceResult.specification` records method identity and scalar parameters;
-The reference delivery limits access to its declared observation window and
-checks its stock/session keys. Consumers select their required columns. For
-example, the default causal feature method uses `beta_se_before`; the historical
-forecast consumes the before/after levels alone. EW settings and readiness
-diagnostics belong to the candidate estimator.
+`ReferenceResult.specification` records method identity and scalar parameters.
+The reference delivery checks its stock/session keys and limits access to its
+declared observation window. It copies the input table so the producer can
+reuse it after delivery. Pandas still shares mutable Python objects stored
+inside diagnostic cells. Consumers select their required columns. The default
+causal feature method uses `beta_se_before`, and the historical forecast
+consumes the before/after levels. EW settings and readiness diagnostics belong
+to the candidate estimator.
 
 ## 4. Align targets for a model owner
 

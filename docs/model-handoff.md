@@ -191,7 +191,7 @@ The same fit/predict calls accept alternative algorithms through construction bi
 
 The fitters accept the explicitly declared common feature delivery and select a prespecified list of observable predictors. Use the same declared information set for primary comparisons. Logistic and Ridge standardize their positively weighted training rows and retain an unpenalized intercept. Gaussian NB owns its unscaled weighted moments. No common lifecycle requires a particular preprocessing pipeline. Logistic minimizes weighted mean multinomial log loss with an L2 slope penalty. Each ridge head minimizes weighted mean squared error plus its specified slope penalty. A common rescaling of weights preserves the fitted values. Assign a new model ID when changing the algorithm, its settings, predictors or transformation, and refit the classifier's probability calibrator when switching classifiers.
 
-Predictors must be complete on an admitted row. B also requires the prior reference beta to construct its correction and publish its level. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
+The supplied fitters require complete predictors on each admitted row. The supplied conditional-beta method uses the prior reference beta to reconstruct levels from fitted corrections. An independent B method can publish conditional levels directly. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
 
 `FEATURE_COLUMNS` supplies the reference example's default schema. To add or
 replace causal features, supply the same ordered `feature_columns` tuple to
@@ -260,8 +260,10 @@ experiment or training population. Both producers publish the same economic
 keys, level, status and clock.
 
 Pass either result directly to `hedging.strategy.hedge_instructions` or
-`revision_targets`. The fitted baselines now have independent modules
-`models.classifier`, `models.experts` and `models.direct` under `hedging`.
+`revision_targets`. Import the supplied fitters from
+`hedging.models.methods.state`, `hedging.models.methods.conditional_beta` and
+`hedging.models.methods.direct_beta`, respectively, for the classifier,
+conditional beta and direct beta fits.
 A new owner can publish `Probabilities`, `ExpertLevels` or `Forecasts` through their stable
 contracts without importing another fitter. For held-out simulations,
 `TrainingPopulation.evaluation_targets(plan)` exports independently verified
