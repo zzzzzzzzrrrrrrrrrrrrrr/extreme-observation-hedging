@@ -114,14 +114,7 @@ def fit_temperature(
     from scipy.optimize import minimize_scalar
     from scipy.special import logsumexp
 
-    if (
-        population.role != "probability_calibration"
-        or not population.targets.split.eq(population.role).all()
-    ):
-        raise ValueError(
-            "Fit temperature only on the designated probability_calibration role"
-        )
-    population.verify()
+    population.require_role("probability_calibration")
     if not isinstance(calibrator_id, str) or not calibrator_id.strip():
         raise ValueError("Supply a versioned calibrator identity")
     if alignment not in ("class_reweight", "verify"):

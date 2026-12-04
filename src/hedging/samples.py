@@ -231,16 +231,33 @@ def _keyed_rows(frame, columns, calendar):
 
 def _beta_values(values):
     observed = values.dropna()
-    if not observed.empty and pd.api.types.infer_dtype(observed) not in {
-        "integer",
-        "floating",
-        "mixed-integer-float",
-    }:
+    if values.dtype.kind in "mM" or (
+        not observed.empty
+        and pd.api.types.infer_dtype(observed)
+        not in {"integer", "floating", "mixed-integer-float"}
+    ):
         raise ValueError("Expected a finite numeric beta or a missing value")
     beta = values.to_numpy(dtype=float, na_value=np.nan)
     if np.isinf(beta).any():
         raise ValueError("Expected a finite numeric beta or a missing value")
     return beta
+
+
+def _target_metadata(sessions, positions, cutoff, path_end, beta):
+    """Scheduled target labels and their availability under the frozen bounds."""
+    on_clock = positions < len(sessions)
+    labels = (
+        pd.array(sessions, dtype="Int64")
+        if pd.api.types.is_integer_dtype(sessions.dtype)
+        else sessions.array
+    )
+    dates = labels.take(np.where(on_clock, positions, -1), allow_fill=True)
+    status = np.select(
+        [~on_clock, positions > cutoff, positions > path_end, ~np.isfinite(beta)],
+        ["outside_clock", "outside_target_window", "outside_path", "missing_beta"],
+        default="available",
+    )
+    return dates, status
 
 
 def build_samples(
@@ -380,31 +397,16 @@ def build_samples(
     beta_by_key = label_rows.set_index(["series_id", "position"])["true_beta"]
     signal_positions = sessions.get_indexer(x["session"])
     path_end = target["series_id"].map(spans["max"]).to_numpy()
-    labels = (
-        pd.array(sessions, dtype="Int64")
-        if pd.api.types.is_integer_dtype(sessions.dtype)
-        else sessions.array
-    )
     for horizon in (2, 3):
         future = signal_positions + horizon
-        on_clock = future < len(sessions)
-        permitted = on_clock & (future <= cutoff) & (future <= path_end)
-        keys = pd.MultiIndex.from_arrays(
-            [target.loc[permitted, "series_id"], future[permitted]]
-        )
-        beta = np.full(len(target), np.nan)
-        beta[permitted] = _beta_values(beta_by_key.reindex(keys))
-        available = np.isfinite(beta)
-        target[f"target_session_{horizon}"] = labels.take(
-            np.where(on_clock, future, -1), allow_fill=True
-        )
+        # The lookup contains only labels inside the cutoff and the verified path lives.
+        keys = pd.MultiIndex.from_arrays([target["series_id"], future])
+        beta = _beta_values(beta_by_key.reindex(keys))
+        dates, status = _target_metadata(sessions, future, cutoff, path_end, beta)
+        target[f"target_session_{horizon}"] = dates
         target[f"future_beta_{horizon}"] = beta
-        target[f"beta_available_{horizon}"] = available
-        target[f"target_status_{horizon}"] = np.select(
-            [~on_clock, future > cutoff, future > path_end, ~available],
-            ["outside_clock", "outside_target_window", "outside_path", "missing_beta"],
-            default="available",
-        )
+        target[f"beta_available_{horizon}"] = np.isfinite(beta)
+        target[f"target_status_{horizon}"] = status
     x.attrs.clear()
     target.attrs.clear()
     return SupervisedSamples(
@@ -419,6 +421,48 @@ def build_samples(
         tuple(sessions[first : last + 1]),
         **{key: features.attrs[key] for key in GENERATION_FIELDS},
     )
+
+
+def _verify_target_delivery(targets, clock, cutoff, path_end):
+    positions = clock.sessions.get_indexer(targets.session)
+    for h in (2, 3):
+        fields = [
+            f"{name}_{h}"
+            for name in (
+                "target_session",
+                "future_beta",
+                "beta_available",
+                "target_status",
+            )
+        ]
+        if not targets.columns.is_unique or not set(fields) <= set(targets):
+            raise ValueError("Missing or duplicate target delivery fields")
+        actual_date, beta_field, available, actual_status = (
+            targets[name] for name in fields
+        )
+        beta = _beta_values(beta_field)
+        dates, status = _target_metadata(
+            clock.sessions, positions + h, cutoff, path_end, beta
+        )
+        on_clock = pd.notna(dates)
+        if not np.array_equal(actual_date.notna(), on_clock) or not np.array_equal(
+            actual_date[on_clock], dates[on_clock]
+        ):
+            raise ValueError("Delivered target session disagrees with forecast horizon")
+        if not pd.api.types.is_bool_dtype(available) or available.isna().any():
+            raise ValueError(
+                "Supervision availability flags require known boolean values"
+            )
+        if not np.array_equal(available, np.isfinite(beta)) or not np.array_equal(
+            available, status == "available"
+        ):
+            raise ValueError(
+                "Future beta availability exceeds the permitted target window"
+            )
+        if actual_status.isna().any() or not actual_status.eq(status).all():
+            raise ValueError(
+                "Delivered target status disagrees with its window, path or beta"
+            )
 
 
 def verify_sample_delivery(
@@ -532,6 +576,10 @@ def verify_sample_delivery(
                 raise ValueError(
                     "Delivered family, mechanism or split differs from the plan"
                 )
+        path_end = batch.targets.series_id.map(
+            {sid: clock.position(paths[sid].last_session) for sid in ids}
+        ).to_numpy()
+        _verify_target_delivery(batch.targets, clock, cutoff, path_end)
         received.update(ids)
     if received != expected:
         raise ValueError("Missing planned paths from the sample delivery")

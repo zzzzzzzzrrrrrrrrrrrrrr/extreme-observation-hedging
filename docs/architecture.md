@@ -58,7 +58,7 @@ count does not define a subsystem boundary.
 | Owner and public entry | Owns | Does not own |
 | --- | --- | --- |
 | `finance_data_access.DataAccess` and adapters | Explicit provider requests and client lifecycle | Cohort selection or research cleaning |
-| `hedging.domain`: `TradingCalendar`, `ObservationHistory`, `PairSelection`, `prepare_observations`, `MECHANISMS` | Observation facts, information availability, clock and N/O/V/B names | Estimator readiness or trading decisions |
+| `hedging.domain`: `TradingCalendar`, `ObservationHistory`, `PairSelection`, `prepare_observations`, `MECHANISMS` | Observation facts, information availability, clock, N/O/V/B names and validation of named prior masses | Selecting prior weights, estimator readiness or trading decisions |
 | `hedging.real_data`: `prepare_ciz_observations`, `load_study_observations`; public cohort modules | Provider flag interpretation, identity checks, session preparation and fixed-cohort verification | Reference estimation or simulation |
 | `hedging.reference` | Reference result, estimator specification and permitted observation window | Feature schema or simulation truth |
 | `hedging.features` | Ordered observable feature declaration and default example vocabulary | Fitted model transformations or supervision |
@@ -115,7 +115,7 @@ fields and calls live in the [observation guide](observations.md),
 | Boundary | Required meaning |
 | --- | --- |
 | Observation | Unique series/session on a declared market clock, actual market identity, decimal simple/excess returns, RF and information availability. Missing rows, unavailable returns, terminal facts and selection rules are distinct. Caller supplies data and explicit access bounds. |
-| Reference | Before estimate uses earlier available observations; the current residual is computed once; after estimate reports whether the pair updated it. Readiness is separate from selection. |
+| Reference | Each row has a unique stock/session key within the permitted observation window. A before estimate uses only information available before that close. Each consumer specifies the estimates and coverage it needs. The EW method also reports residual, update and readiness diagnostics. |
 | Features / `Signals` | Explicit ordered predictor columns and version, keyed by series and signal session. An optional `beta_before` anchor is separate from predictor selection; correction heads and revision targets require it explicitly. Truth, family/split identity and provenance cannot be predictors. |
 | Simulation / samples | Observations and truth are separate. Source, DGP/version, clock and feature specification agree. Requested path lives and sample windows are independent of delivered rows. Frozen family roles prevent batch contamination; availability is target-specific. |
 | Prediction | N/O/V/B matched by name. Raw, calibrated and target-adjusted probabilities carry effective source priors. Experts publish beta levels, adding the reference back when fitted to corrections. Forecasts identify signal, target, horizon, method, source and availability; no position clipping. |
@@ -213,7 +213,11 @@ Changing DGP or feature specification invalidates dependent fits/calibration
 even when interfaces remain compatible.
 
 Notebook parameters select windows, transforms, regularization, priors, bands,
-costs and scenarios. Reuse predictions when only trading assumptions change;
+costs and scenarios. The empirical notebook records the same settings its workers
+execute and use to identify reusable checkpoints. The development run publishes the feature
+version with its reference and feature settings. Training and real-data replay consume
+that specification. Changing how features are built requires a new version. Reuse predictions when only
+trading assumptions change;
 rerun replay when bands/costs or account rules change; reuse per-observation
 results for permitted summary changes. New states, horizons or accounting rules
 require research approval and contract changes. No registry, plugin system or

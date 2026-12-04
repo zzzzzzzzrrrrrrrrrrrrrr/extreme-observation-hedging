@@ -126,7 +126,8 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     y = y.loc[~(y.series_id.eq("p3") & y.session.gt(19))]
     x = x.loc[~(x.series_id.eq("p3") & x.session.gt(19))]
     plan = _plan(clock, short_p3=19)
-    t = _sample(x, y, clock, plan=plan).targets.set_index(["series_id", "session"])
+    batch = _sample(x, y, clock, plan=plan)
+    t = batch.targets.set_index(["series_id", "session"])
     assert t.loc[("p2", 14), ["target_status_2", "target_status_3"]].tolist() == [
         "missing_beta",
         "available",
@@ -136,6 +137,12 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     assert (row.target_session_2, row.target_session_3) == (21, 24)
     assert row.beta_available_2 and not row.beta_available_3 and row.class_available
     assert row.target_status_3 == "outside_target_window" and pd.isna(row.future_beta_3)
+    changed = batch.targets.copy()
+    changed.loc[
+        changed.target_status_3.eq("outside_target_window"), "target_status_3"
+    ] = "missing_beta"
+    with pytest.raises(ValueError, match="target status"):
+        _verify([replace(batch, targets=changed)], plan=plan, windows=(11, 19, 21))
     beyond = y.copy()
     beyond.loc[beyond.session.gt(21), "true_beta"] = np.inf
     assert_frame_equal(
@@ -157,6 +164,21 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     ).targets.iloc[0]
     assert tail.future_beta_2 == 8 and pd.isna(tail.target_session_3)
     assert tail.target_status_3 == "outside_clock" and tail.class_available
+
+
+def test_all_missing_beta_targets_preserve_numeric_missingness():
+    x, truth, clock = _paths()
+    targets = _sample(x, truth.assign(true_beta=np.nan), clock).targets
+    for horizon in (2, 3):
+        assert targets[f"future_beta_{horizon}"].isna().all()
+        assert not targets[f"beta_available_{horizon}"].any()
+        assert (
+            targets.loc[targets.session.eq(11), f"target_status_{horizon}"]
+            .eq("missing_beta")
+            .all()
+        )
+    with pytest.raises(ValueError):
+        _sample(x, truth.assign(true_beta=pd.NaT), clock)
 
 
 def test_split_protocol_allocates_each_family_once_independent_of_arrival_order():

@@ -1,11 +1,13 @@
 """Publish the latest causal reference beta at both forecast horizons."""
 
+from collections.abc import Mapping
+
 import pandas as pd
 
 from hedging.reference.api import ReferenceResult
 from hedging.models.api import Forecasts, ReferenceInputs, forecast_grid
 
-__all__ = ["reference_forecasts"]
+__all__ = ["carry_forward_levels", "reference_forecasts"]
 
 
 def reference_forecasts(
@@ -62,6 +64,13 @@ def reference_forecasts(
     inputs = ReferenceInputs(
         frame, calendar, source_id, reference_spec_id, market_id=reference.market_id
     )
+    return carry_forward_levels(inputs, method_id=method_id)
+
+
+def carry_forward_levels(
+    inputs: ReferenceInputs, *, method_id: str, provenance: Mapping | None = None
+) -> Forecasts:
+    """Publish signal-close levels from a prepared reference on its forecast clock."""
     grid = forecast_grid(inputs)
     levels = inputs.rows.rename(
         columns={"session": "signal_session", "beta_after": "beta_level"}
@@ -81,7 +90,8 @@ def reference_forecasts(
         method_id,
         grid,
         {
-            "reference_spec_id": reference_spec_id,
+            "reference_spec_id": inputs.reference_spec_id,
             "forecast_rule": "carry_post_update",
+            **(provenance or {}),
         },
     )

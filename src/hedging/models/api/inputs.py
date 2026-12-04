@@ -27,7 +27,11 @@ def _name(value):
 
 
 def _numbers(rows, columns):
-    numeric = rows[list(columns)].apply(pd.to_numeric, errors="raise")
+    fields = rows[list(columns)]
+    # Pandas converts temporal dtypes to integer ticks, including a finite NaT sentinel.
+    if any(dtype.kind in "mM" for dtype in fields.dtypes):
+        raise ValueError("Prediction values must be numeric, not dates or durations")
+    numeric = fields.apply(pd.to_numeric, errors="raise")
     if any(pd.api.types.is_complex_dtype(t) for t in numeric.dtypes):
         raise ValueError("Complex forecasts are not real-valued predictions")
     values = numeric.to_numpy(dtype=float, na_value=np.nan)
@@ -283,6 +287,7 @@ def check_prediction_spec(
 
 def forecast_grid(signals: "Signals | ReferenceInputs") -> pd.DataFrame:
     """Expected keys, including unavailable horizons beyond the schedule."""
+    signals.verify()
     base = signals.rows[["series_id", "session"]].rename(
         columns={"session": "signal_session"}
     )

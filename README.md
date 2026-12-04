@@ -191,8 +191,8 @@ The entry point runs these checks and reports each result:
   and `uv pip check` checks installed dependency compatibility.
 
 The default scope uses Git-tracked Python files and the check script itself.
-For a pending milestone, append `--include` and the exact new source and test
-paths to the same command. For example, `--include src/hedging/reference/api.py
+For a pending milestone, append `--include` and the exact new Python paths,
+including shared notebook helpers. For example, `--include src/hedging/reference/api.py
 tests/test_reference.py` adds both files to the selected scope. For an
 unstaged file move, supply `--move OLD NEW` for each pair. The check requires
 an absent tracked source or test and its existing replacement, and prints
@@ -303,7 +303,9 @@ through 2025. When `selected_stocks_2005.csv` is present, it also checks that
 independently recorded membership. The fixed stock list is
 `cohort_2005_ciz/cohort.parquet` under the configured data directory.
 
-Notebooks are the only research sources. Save shared notebooks without licensed
+Each research report has one executable notebook. The empirical notebooks also
+use the shared `empirical_accounts.py` and `simulation_population.py` helpers
+in the same directory. Save shared notebooks without licensed
 records in their outputs. Quarto is an optional, separately installed renderer
 that consumes the same `.ipynb` files; no parallel source or conversion step is
 needed. For example, after executing and inspecting a notebook:

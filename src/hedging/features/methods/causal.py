@@ -11,7 +11,6 @@ from hedging.reference.methods.ew_math import (
     ew_slope,
     finite_number,
     integer_count,
-    supported_ew_mass,
 )
 
 __all__ = ["FeatureSettings", "build_features"]
@@ -74,8 +73,7 @@ def _features_one(rows, feature):
     for speed in (feature.fast_half_life, feature.slow_half_life):
         x_ew = x.ewm(halflife=speed, min_periods=feature.min_periods, ignore_na=False)
         slope, _, _ = ew_slope(x_ew, y, feature.beta_shrinkage)
-        mass = selected.astype(float).ewm(halflife=speed).sum()
-        slopes.append(slope.where(supported_ew_mass(mass, speed, feature.min_periods)))
+        slopes.append(slope)
     z["fast_minus_slow_beta"] = (slopes[0] - slopes[1]).shift()
     return z[["series_id", "session", *FEATURE_COLUMNS]]
 
@@ -91,7 +89,6 @@ def build_features(
     adjacent residual pairs ending within those same past sessions. A missing
     session breaks its lag pairs. Fast and slow EW slopes both end at t-1 and
     use the observed update mask and the feature settings min_periods and beta_shrinkage.
-    Each slope also requires its own EW mass of min_periods consecutive pairs.
     beta_se_before is the prior slope's conditional iid plug-in standard error;
     it is a candidate precision feature. Unavailable inputs retain missing values.
     """

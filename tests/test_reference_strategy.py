@@ -6,7 +6,10 @@ import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.models.api import Experiment, Forecasts, Signals, forecast_grid
-from hedging.models.methods.reference_forecast import reference_forecasts
+from hedging.models.methods.reference_forecast import (
+    carry_forward_levels,
+    reference_forecasts,
+)
 from hedging.features import FEATURE_COLUMNS
 from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 from hedging.strategy.decision import hedge_instructions, revision_targets
@@ -62,6 +65,20 @@ def test_historical_post_update_level_uses_only_observed_beta_and_the_actual_tar
     assert rows.loc[(8, 2), "beta_level"] == pytest.approx(2)
     assert rows.loc[(5, 3), "target_session"] == 17
     assert rows.loc[(28, 2), "status"] == "outside_clock"
+    saved = carry_forward_levels(
+        forecast.signals,
+        method_id=forecast.method_id,
+        provenance={
+            "forecast_rule": "carry_signal_close_estimate",
+            "revision_anchor": "EW2",
+        },
+    )
+    pd.testing.assert_frame_equal(saved.rows, forecast.rows)
+    assert saved.provenance == {
+        "reference_spec_id": "EW2",
+        "forecast_rule": "carry_signal_close_estimate",
+        "revision_anchor": "EW2",
+    }
     with pytest.raises(ValueError):
         replace(
             forecast,

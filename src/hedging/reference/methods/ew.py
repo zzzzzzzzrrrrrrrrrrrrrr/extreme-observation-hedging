@@ -8,7 +8,7 @@ import pandas as pd
 from hedging.domain import ObservationHistory, PairSelection
 from hedging.reference import ReferenceResult, ReferenceSpecification
 
-from .ew_math import ew_slope, finite_number, integer_count, supported_ew_mass
+from .ew_math import ew_slope, finite_number, integer_count
 
 __all__ = ["ReferenceSettings", "estimate_reference"]
 
@@ -18,9 +18,7 @@ class ReferenceSettings:
     """Candidate EW fit with an intercept and a convex slope shrinkage toward one.
 
     The half-life is measured in market sessions, including missing sessions.
-    min_observations requires both that many admitted pairs and at least the
-    EW weight mass of that many consecutive pairs. Missing/excluded sessions
-    decay mass, so a stale or concentrated history can become unavailable.
+    min_observations is the cumulative number of admitted pairs needed to fit.
     The shrunk slope is (1 - shrinkage) * weighted_OLS + shrinkage.
     """
 
@@ -73,24 +71,13 @@ def _fit_one(rows, settings):
     beta_se = beta_se.div(variance_x.where(variance_x > 0))
 
     count = used.cumsum()
-    supported = supported_ew_mass(
-        weight_sum, settings.half_life, settings.min_observations
-    )
     state = pd.Series(
         np.select(
-            [count < settings.min_observations, ~supported, beta.isna()],
-            [
-                "insufficient_history",
-                "insufficient_recent_history",
-                "no_market_variation",
-            ],
+            [count < settings.min_observations, beta.isna()],
+            ["insufficient_history", "no_market_variation"],
             default="ready",
         ),
         index=rows.index,
-    )
-    # Publication readiness does not alter any admitted update or fitted moment.
-    alpha, beta, scale, beta_se = (
-        value.where(supported) for value in (alpha, beta, scale, beta_se)
     )
     result = rows.assign(
         alpha_before=alpha.shift(),
@@ -139,10 +126,8 @@ def estimate_reference(
 
     Both endpoints must be sessions. The output retains all expected rows on
     this interval. A first release after its interval's close never backfills a
-    historical residual or update. Skipping an update carries the fitted
-    moments but decays support. Coefficients are published only with at least
-    the EW mass of min_observations consecutive pairs; admitted warm-up and
-    recovery pairs still update every moment before publication is ready.
+    historical residual or update. Skipping an update carries the prior fit;
+    an admitted warm-up pair updates the moments before coefficients are ready.
     Alpha and residual scale use decimal excess-return units. Scale is the EW
     population RMS of fitted errors around the *shrunk* regression line.
     A zero scale permits a residual, but cannot standardize it.
@@ -166,10 +151,7 @@ def estimate_reference(
         history,
         start,
         end,
-        ReferenceSpecification(
-            "ew-intercept-shrinkage/v2",
-            {**asdict(settings), "readiness": "complete-minimum-ew-mass/v1"},
-        ),
+        ReferenceSpecification("ew-intercept-shrinkage/v1", asdict(settings)),
         residual_selection,
         update_selection,
         next_session,

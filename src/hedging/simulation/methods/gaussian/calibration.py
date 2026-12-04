@@ -1,6 +1,7 @@
 """Estimate Gaussian baseline inputs from a declared real development period."""
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from numbers import Integral
 from statistics import NormalDist
 
@@ -179,6 +180,17 @@ def calibrate_simulator(
     clock = sessions[(sessions >= scale_start) & (sessions <= end)]
     anchor_positions = clock.get_indexer(anchors)
     rows = rows.loc[rows.session.between(scale_start, end)]
+    beta = rows.beta_after
+    if beta.dtype.kind in "mM" or (
+        beta.dtype.kind == "O"
+        and any(
+            issubclass(t, (date, timedelta, np.datetime64, np.timedelta64))
+            for t in beta.dropna().map(type).unique()
+        )
+    ):
+        raise ValueError(
+            "Reference beta_after must contain numeric values or missing estimates"
+        )
     if set(rows.series_id.unique()) != set(history.series_ids):
         raise ValueError(
             "Reference output is missing an expected stock or contains an extra stock."

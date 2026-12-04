@@ -123,6 +123,10 @@ def check_record(rows, expected):
 
 def test_hand_oracle_for_both_unclipped_forecast_routes(handoff):
     case, calibrated, experts = handoff
+    calibrated = replace(
+        calibrated, rows=calibrated.rows.astype({"status": "category"})
+    )
+    experts = replace(experts, rows=experts.rows.astype({"status": "string"}))
     probabilities = adjusted(case, calibrated)
     for signal in case["signals"]:
         row = probabilities.rows.set_index("signal_session").loc[
@@ -161,9 +165,16 @@ def test_hand_oracle_for_both_unclipped_forecast_routes(handoff):
         calibrated.signals,
         calibrated.experiment,
         case["method_ids"]["direct"],
-        direct_rows,
+        direct_rows.astype({"status": "string"}),
         {"training_population_id": calibrated.training_population_id},
     )
+    with pytest.raises(ValueError, match="must be numeric"):
+        replace(direct, rows=direct.rows.assign(beta_level=pd.Timestamp("2020-01-01")))
+    for wrong_status in (None, "  ", "outside_clock"):
+        wrong = direct_rows.astype({"status": "string"})
+        wrong.loc[0, "status"] = wrong_status
+        with pytest.raises(ValueError, match="availability status|Outside-clock"):
+            replace(direct, rows=wrong)
     for result in (direct, mixture):
         expected = [
             r for r in case["expected_forecasts"] if r["method_id"] == result.method_id
@@ -275,6 +286,10 @@ def test_combination_rejects_unadjusted_or_misattributed_components(handoff):
         replace(experts, rows=wrong_date)
     with pytest.raises(ValueError):
         replace(signals, rows=signals.rows.assign(future_beta_2=1.0))
+
+    signals.rows.loc[0, "session"] = 999
+    with pytest.raises(ValueError, match="changed after binding"):
+        forecast_grid(signals)
 
 
 @pytest.mark.parametrize(

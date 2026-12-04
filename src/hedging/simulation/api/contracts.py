@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, fields
 
 import pandas as pd
 
-from hedging.domain import ObservationHistory
+from hedging.domain import MECHANISMS, ObservationHistory
 from hedging.domain.artifacts import content_digest
 
 __all__ = [
@@ -123,6 +123,16 @@ class SimulationOutput:
             raise ValueError(
                 "Truth requires path, session, family, mechanism and true beta"
             )
+        owner_fields = ["series_id", "family_id", "mechanism"]
+        declared = pd.MultiIndex.from_frame(manifest[owner_fields])
+        observed = pd.MultiIndex.from_frame(self.truth[owner_fields].drop_duplicates())
+        if (
+            not manifest.mechanism.isin(MECHANISMS).all()
+            or not observed.isin(declared).all()
+        ):
+            raise ValueError(
+                "Truth path, family and mechanism must agree with the path manifest"
+            )
         object.__setattr__(self, "truth", _stamp(self.truth, source))
         object.__setattr__(self, "path_manifest", manifest.assign(**lineage))
         self._content_id: str
@@ -137,7 +147,8 @@ class SimulationOutput:
             ),
             self.history.calendar.clock_id,
             self.history.market_id,
-            self.history.at_session_closes(),
+            # The final vintage includes late releases and their availability dates.
+            self.history.at_close(self.history.calendar.sessions[-1]),
             self.truth,
             self.path_manifest,
         )

@@ -395,7 +395,6 @@ def prepare_population(
     for batch in batches:
         first = plan.paths[batch.path_ids[0]]
         clock = plan.calendars[first.clock_id]
-        # Check target metadata against the independent clock and permitted cutoff on delivery.
         x = batch.features.reset_index(drop=True)
         y = batch.targets.reset_index(drop=True)
         stamps = dict(
@@ -410,12 +409,7 @@ def prepare_population(
                 frame.attrs.get(key, value) != value for key, value in stamps.items()
             ):
                 raise ValueError("Frame provenance differs from the verified batch")
-        for name in (
-            "class_available",
-            "reference_available",
-            "beta_available_2",
-            "beta_available_3",
-        ):
+        for name in ("class_available", "reference_available"):
             if not pd.api.types.is_bool_dtype(y[name]) or y[name].isna().any():
                 raise ValueError(
                     "Supervision availability flags require known boolean values"
@@ -432,35 +426,6 @@ def prepare_population(
             raise ValueError(
                 "Sample role or signal reference differs between delivered tables"
             )
-        positions = clock.sessions.get_indexer(x.session)
-        life_end = y.series_id.map(
-            {
-                sid: clock.position(plan.paths[sid].last_session)
-                for sid in batch.path_ids
-            }
-        )
-        cutoff = clock.position(batch.last_target)
-        for h in (2, 3):
-            actual = y[f"target_session_{h}"]
-            pos = positions + h
-            on_clock = pos < len(clock.sessions)
-            if not np.array_equal(actual.notna(), on_clock) or not np.array_equal(
-                actual[on_clock], clock.sessions.take(pos[on_clock])
-            ):
-                raise ValueError(
-                    "Delivered target session disagrees with forecast horizon"
-                )
-            beta = y[f"future_beta_{h}"].to_numpy(dtype=float, na_value=np.nan)
-            available = y[f"beta_available_{h}"]
-            eligible = on_clock & (pos <= cutoff) & (pos <= life_end)
-            if (
-                np.isinf(beta).any()
-                or not np.array_equal(np.isfinite(beta), available)
-                or (available & ~eligible).any()
-            ):
-                raise ValueError(
-                    "Future beta availability exceeds the permitted target window"
-                )
         if not np.array_equal(y.reference_available, y.beta_before.notna()):
             raise ValueError("Reference availability disagrees with the observed beta")
         features = x.assign(beta_before=y.beta_before)

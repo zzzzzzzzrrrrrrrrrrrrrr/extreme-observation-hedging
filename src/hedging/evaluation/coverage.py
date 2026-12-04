@@ -122,19 +122,18 @@ def reconcile(expected, results, *, keys, allowed_exclusions):
         if not isinstance(method, str) or not method.strip():
             raise ValueError("Each method needs a nonempty name")
         _keys(frame, keys, method)
-        if (
-            "status" not in frame
-            or frame.status.isna().any()
-            or not frame.status.map(
-                lambda value: isinstance(value, str) and bool(value.strip())
-            ).all()
-        ):
+        if "status" not in frame:
+            raise ValueError(f"{method} needs a status on every delivered row")
+        delivery = frame[keys + ["status"]].astype({"status": object})
+        if not delivery.status.map(
+            lambda value: isinstance(value, str) and bool(value.strip())
+        ).all():
             raise ValueError(f"{method} needs a status on every delivered row")
         if not pd.MultiIndex.from_frame(frame[keys]).isin(expected_keys).all():
             raise ValueError(f"{method} delivered unexpected keys outside the protocol")
         _identity(expected, frame, keys, require_clock=True)
         audit = grid.merge(
-            frame[keys + ["status"]],
+            delivery,
             on=keys,
             how="left",
             validate="one_to_one",
@@ -175,12 +174,13 @@ def _numbers(frame, fields, *, allow_missing):
         if (
             col not in frame
             or pd.api.types.is_bool_dtype(frame[col])
-            or pd.api.types.is_complex_dtype(frame[col])
+            or frame[col].dtype.kind in "mM"
         ):
             raise ValueError(f"Expected numeric {col}")
-        values = pd.to_numeric(frame[col], errors="raise").to_numpy(
-            dtype=float, na_value=np.nan
-        )
+        numeric = pd.to_numeric(frame[col], errors="raise")
+        if pd.api.types.is_complex_dtype(numeric):
+            raise ValueError(f"Expected real numeric {col}")
+        values = numeric.to_numpy(dtype=float, na_value=np.nan)
         if np.isinf(values).any() or (not allow_missing and np.isnan(values).any()):
             raise ValueError(f"Invalid or unavailable {col}")
         frame[col] = values

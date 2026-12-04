@@ -181,6 +181,17 @@ def test_calibration_policy_and_provenance_are_explicit():
         )
 
 
+def test_month_end_beta_from_an_independent_reference_requires_numeric_units():
+    ref = frozen_reference()
+    missing = calibrate(replace(ref, rows=ref.rows.assign(beta_after=np.nan))).records
+    assert missing.beta_after.isna().all()
+    assert not missing[["sd_usable", "mad_usable"]].any().any()
+    for date_value in (pd.Timestamp("2020-01-01"), pd.NaT):
+        external = replace(ref, rows=ref.rows.assign(beta_after=date_value))
+        with pytest.raises(ValueError):
+            calibrate(external)
+
+
 def test_partial_month_at_end_of_extract_needs_calendar_evidence():
     # Jan 30 is not the market month-end even if the development slice ends there.
     period = replace(
@@ -233,15 +244,12 @@ def test_reference_handoff_exposes_only_authorized_facts_and_next_clock_label():
         calibrate(ref, next_session=DATES[6])
 
 
-def test_current_ew_reference_cannot_calibrate_from_an_unsupported_carried_fit():
+def test_month_end_calibration_uses_carried_ew_fit_after_excluded_updates():
     reference = make_reference()
     rows = reference.rows.set_index(["series_id", "session"])
-    # Jan 30 can use the supported Jan 29 prior, but its excluded observation
-    # does not replenish mass; Jan 31 has no supported prediction error/anchor.
-    assert rows.loc[(11, DATES[3]), "residual_status"] == "measured"
-    assert rows.loc[(11, DATES[4]), "residual_status"] == "prior_unavailable"
-    assert rows.loc[(11, DATES[4]), "after_status"] == "insufficient_recent_history"
-    result = calibrate(reference)
-    assert result.records.beta_after.isna().all()
-    assert not result.records.sd_usable.any()
-    assert not result.records.mad_usable.any()
+    for date in DATES[3:5]:
+        assert rows.loc[(11, date), "update_status"] == "excluded_by_rule"
+        assert rows.loc[(11, date), "residual_status"] == "measured"
+    anchor = calibrate(reference).records.set_index("series_id").loc[11]
+    assert anchor.beta_after == pytest.approx(2)
+    assert anchor.residual_count == 2 and anchor.sd_usable and anchor.mad_usable

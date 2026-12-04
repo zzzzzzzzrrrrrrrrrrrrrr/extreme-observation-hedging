@@ -43,6 +43,35 @@ An unknown terminal value stays unknown. A security bought for $100, extinguishe
 
 **B. Sequential replay.** `expected_sessions` derives keys from the frozen stock list and market clock independently of strategy outputs. Include unavailable and post-exit records according to the planned scope. `evaluate_replays` reconciles every account, reports reasons and rejects unexplained omissions. Primary risk first averages squared excess returns among jointly evaluable stocks on a date, then averages dates. Hedge effectiveness uses the same support and actual stock exposure for the unhedged control. Matched share accounts use the same funding, fees, hard limits and exit conventions, while method targets and bands may differ. Account turnover, costs and financing cover the complete expected schedule, including entry and exit. Missing dollar observations carry through totals. Endpoint changes and counts are available where independent ledger marks support them. Asset-level tails, predefined groups and optional weights have separate outputs. Compare idealized results only with the same capability and label proxy turnover.
 
+For equal-weight replays run one stock at a time, concatenate the
+`ReplayEvaluation.daily` tables with their `series_id` and call
+`hedging.evaluation.aggregate_account_risk(stock_daily)`. It checks that methods
+cover the same paired stock-days and returns daily losses and a method summary.
+On each paired stock-day, both MSEs must be finite and nonnegative. The
+aggregator computes the loss difference from the two MSEs before pooling.
+Use the same call on each prespecified subgroup.
+
+The empirical notebook passes its recorded experiment settings to each stock
+worker. The worker includes those settings in the checkpoint fingerprint.
+It publishes each completed checkpoint and daily account file atomically.
+On resume, a verified checkpoint restores a missing or damaged daily file.
+Checkpoints with a missing or incorrect checksum are recomputed for that stock.
+
+The empirical replay builds validation features from the development settings
+and checks their version against the fitted model before reading a checkpoint.
+The readiness sensitivity borrows unchanged accounts only under the original
+account settings, after checking the frozen account and market input digests.
+The notebook consumes the support and simulation reruns together when present,
+with the original companion pair available for historical reproduction. Both model file digests must match the fit comparison, all
+calibration families must retain their forecast statuses, and the recorded
+probability, state and direct prediction differences must be zero. The first
+archived run recorded the two model digests in its impact manifest. If evidence
+is missing or disagrees, the notebook stops before borrowing any account.
+
+`hedging.evaluation.hedge_effectiveness(gross_mse, unhedged_mse)` takes the
+paired, aggregated MSE series and returns a fraction. A zero or missing baseline
+yields a missing result. Multiply the fraction by 100 for percentage displays.
+
 **Forecast error and uncertainty.** For simulated held-out roles, `TrainingPopulation.evaluation_targets(plan)` publishes expected identity, mechanism, true level, availability, horizon and base weight independently of model predictions. Fitted forecasts retain the training split-plan identity at scoring. For an unfitted baseline, `TrainingPopulation.reference_evaluation_rows(forecast)` verifies the source, clock, keys and observable pre-signal beta on the held-out population before attaching comparison metadata. `evaluate_beta_forecasts` checks target dates and applies a common target-to-base weighting within each horizon. Real stocks supply no latent beta labels. `calendar_block_interval` resamples synchronized contiguous market-date blocks, including unscoreable dates in the calendar, and recomputes the paired statistic. `family_interval` resamples independent simulation innovation groups. Use the draw-specific occurrence label for within-group statistics so repeated groups retain their bootstrap weight. Specify block length, seed, draw count, confidence level and statistic before evaluation. An undefined resample is counted and leaves the interval unavailable.
 
 ## Decisions before formal use

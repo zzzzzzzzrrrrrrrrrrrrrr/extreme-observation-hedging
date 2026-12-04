@@ -66,7 +66,9 @@ are available from `hedging.domain.MECHANISMS` without importing simulation.
 The common forecast identifies `source_id`, `clock_id`, `series_id`,
 `method_id`, `signal_session`, `horizon`, `target_session`, `status` and
 `beta_level`. The horizon counts exchange sessions from the signal close.
-An available beta level is finite, dimensionless and unclipped. Carry an
+Use `hedging.models.api.forecast_grid` to project the verified signal delivery onto that clock.
+An available beta level is finite, dimensionless and unclipped. Prediction
+and evaluation reject date or duration values in beta fields. Carry an
 explicit reason and a missing value when a forecast is unavailable. Record
 unavailable expected keys for coverage. Conflicting source versions, duplicate
 keys or an incompatible probability stage invalidate the join. A missing
@@ -76,9 +78,11 @@ components. Any fallback needs its own prespecified method and provenance.
 ### Prior metadata
 
 Publish the classifier's measured `training_prior` and the calibrator's
-`calibration_effective_prior` as separate named class vectors. Retain the
-admitted sample and weighting protocol for each. Verify class support and
-matching effective priors before accepting the first-stage fit. The adjusted
+`calibration_effective_prior` as separate named class vectors. Models and
+forecast evaluation require one numeric mass per named state, finite and
+nonnegative, summing to one. Retain the admitted sample and weighting protocol
+for each. Verify class support and matching effective priors before accepting
+the first-stage fit. The adjusted
 record identifies the target vector and the calibrated artifact whose actual
 source vector supplied the denominator. Reject a target with unsupported
 positive mass. Return an unavailable probability when the normalizing mass
@@ -259,13 +263,20 @@ beta for prediction. Its forecast retains the reference rule and has no fitting
 experiment or training population. Both producers publish the same economic
 keys, level, status and clock.
 
+If the notebook already has dated pre- and post-update levels, pass its
+`ReferenceInputs` to `hedging.models.methods.reference_forecast.carry_forward_levels`
+with the method ID and any recorded provenance. Both entry points use the same
+carry-forward and availability rules.
+
 Pass either result directly to `hedging.strategy.hedge_instructions` or
 `revision_targets`. Import the supplied fitters from
 `hedging.models.methods.state`, `hedging.models.methods.conditional_beta` and
 `hedging.models.methods.direct_beta`, respectively, for the classifier,
 conditional beta and direct beta fits.
 A new owner can publish `Probabilities`, `ExpertLevels` or `Forecasts` through their stable
-contracts without importing another fitter. For held-out simulations,
+contracts without importing another fitter. A status is a nonempty text label
+whose value determines availability regardless of its pandas storage type.
+For held-out simulations,
 `TrainingPopulation.evaluation_targets(plan)` exports independently verified
 target rows for evaluation. Operational prediction continues to accept only
 observables. See the [synthetic notebook](../notebooks/synthetic-replay.ipynb).

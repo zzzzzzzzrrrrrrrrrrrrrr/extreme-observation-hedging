@@ -5,9 +5,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .coverage import DAY_KEY, _numbers, _paired, _scope_frame, reconcile
+from .coverage import DAY_KEY, _keys, _numbers, _paired, _scope_frame, reconcile
 
-__all__ = ["evaluate_replays", "ReplayEvaluation"]
+__all__ = [
+    "aggregate_account_risk",
+    "evaluate_replays",
+    "hedge_effectiveness",
+    "ReplayEvaluation",
+]
 
 _RISK = ["gross_excess_return", "unhedged_excess_return"]
 _CASH = ["turnover", "transaction_cost", "financing", "gross_pnl", "net_pnl"]
@@ -34,6 +39,44 @@ class ReplayEvaluation:
     groups: pd.DataFrame
 
 
+def hedge_effectiveness(gross_mse: pd.Series, unhedged_mse: pd.Series) -> pd.Series:
+    """Fractional loss reduction from paired, aggregated MSEs with positive baseline."""
+    return 1 - gross_mse.div(unhedged_mse.where(unhedged_mse > 0))
+
+
+def aggregate_account_risk(
+    stock_daily: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Pool single-stock replay daily tables on common stock-days, then average dates."""
+    _keys(stock_daily, ["series_id", "method", "session"], "Single-stock replay rows")
+    count = stock_daily.paired_stocks
+    if not count.isin([0, 1]).all():
+        raise ValueError("A single-stock replay contributes zero or one paired stock")
+    support = stock_daily.groupby(
+        ["series_id", "session"], sort=False, observed=True
+    ).paired_stocks.agg(["size", "min", "max"])
+    if (
+        not support["size"].eq(stock_daily.method.nunique()).all()
+        or not support["min"].eq(support["max"]).all()
+    ):
+        raise ValueError("Every method must cover the same paired stock-days")
+    stock_daily = _numbers(stock_daily.copy(deep=False), _LOSSES, allow_missing=True)
+    paired = count.eq(1)
+    if any(not stock_daily[col].notna().eq(paired).all() for col in _LOSSES):
+        raise ValueError("Stock losses must be present exactly on paired stock-days")
+    if (stock_daily.gross_mse.lt(0) | stock_daily.unhedged_mse.lt(0)).any():
+        raise ValueError("Single-stock squared losses must be nonnegative")
+    stock_daily["loss_difference"] = stock_daily.gross_mse - stock_daily.unhedged_mse
+    totals = stock_daily.groupby(["method", "session"], observed=True)[
+        [*_LOSSES, "paired_stocks"]
+    ].sum(min_count=1)
+    daily = totals[_LOSSES].div(
+        totals.paired_stocks.where(totals.paired_stocks.gt(0)), axis=0
+    )
+    daily["paired_stocks"] = totals.paired_stocks
+    return daily.reset_index(), _daily_risk_summary(daily)
+
+
 def _risk_tables(paired, methods, sessions):
     work = paired[["session", "method", "stock_weight", *_LOSSES]].copy()
     maximum = work.groupby(["method", "session"], sort=False).stock_weight.transform(
@@ -47,14 +90,18 @@ def _risk_tables(paired, methods, sessions):
     grid = pd.MultiIndex.from_product([methods, sessions], names=["method", "session"])
     daily = daily.reindex(grid)
     daily["paired_stocks"] = daily.paired_stocks.fillna(0).astype(int)
-    by_method = daily.groupby(level="method", sort=False)
+    return daily.reset_index(), _daily_risk_summary(daily)
+
+
+def _daily_risk_summary(daily):
+    by_method = daily.groupby(level="method", sort=False, observed=True)
     summary = by_method[_LOSSES].mean()
     summary["paired_dates"] = by_method.gross_mse.count()
     summary["paired_stock_sessions"] = by_method.paired_stocks.sum()
-    summary["hedge_effectiveness"] = 1 - summary.gross_mse.div(
-        summary.unhedged_mse.where(summary.unhedged_mse > 0)
+    summary["hedge_effectiveness"] = hedge_effectiveness(
+        summary.gross_mse, summary.unhedged_mse
     )
-    return daily.reset_index(), summary
+    return summary
 
 
 def _cash_totals(rows):

@@ -2,13 +2,13 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from numbers import Real
 
 import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
 
 from hedging.domain import MECHANISMS
+from hedging.domain.mechanisms import mechanism_prior
 from .inputs import Experiment, Signals, _name, _numbers, check_prediction_spec
 from ._validation import _KEYS, _aligned, _prediction_digest, _verify_prediction
 
@@ -24,19 +24,7 @@ def normalize_log_scores(log_scores, scale=1.0):
 
 def probability_vector(mapping: Mapping[str, float]) -> NDArray[np.float64]:
     """Return named N/O/V/B masses in canonical order; zero mass is meaningful."""
-    if not isinstance(mapping, Mapping) or set(mapping) != set(MECHANISMS):
-        raise ValueError("Supply a named probability for each N/O/V/B mechanism")
-    values = [mapping[s] for s in MECHANISMS]
-    if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, Real) for v in values):
-        raise ValueError("Probabilities must be numeric masses")
-    p = np.asarray(values, dtype=float)
-    if (
-        not np.isfinite(p).all()
-        or (p < 0).any()
-        or not np.isclose(p.sum(), 1, rtol=0, atol=1e-10)
-    ):
-        raise ValueError("Probabilities must be finite, nonnegative and sum to one")
-    return p
+    return np.fromiter(mechanism_prior(mapping).values(), dtype=float)
 
 
 @dataclass(frozen=True, eq=False)

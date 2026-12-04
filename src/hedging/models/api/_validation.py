@@ -22,6 +22,8 @@ def _aligned(frame, expected, keys, columns):
         raise ValueError("Duplicate, missing or unexpected prediction keys")
     rows = actual.reindex(wanted).reset_index()
     rows.attrs.clear()
+    # Preserve the labels and allow downstream methods to publish their own reasons.
+    rows["status"] = rows.status.astype(object)
     if not rows.status.map(lambda s: isinstance(s, str) and bool(s.strip())).all():
         raise ValueError("Every prediction requires an availability status")
     return rows

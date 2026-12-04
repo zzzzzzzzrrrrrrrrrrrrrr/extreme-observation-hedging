@@ -127,10 +127,10 @@ forecast targets and accounting changes.
 
 ## Reference estimation, features and simulator calibration
 
-Use a common causal reference regression with an intercept. The current
-candidate is exponentially weighted estimation with shrinkage toward beta 1;
-window and shrinkage choices remain to be selected. The existing early EW code
-has no shrinkage and is not automatically this final benchmark.
+Use a common causal reference regression with an intercept. The early
+exponentially weighted (EW) prototype used an unshrunk slope. The current EW
+candidate shrinks the slope toward beta 1. The window and shrinkage for the
+final benchmark remain to be selected. [EW estimator](reference-simulation.md)
 
 For today's observation, calculate
 
