@@ -433,3 +433,76 @@ def test_innovation_distribution_is_composed_without_changing_the_family_caller(
             partial(simulate_family, calibration, settings, innovations=rademacher),
             requests,
         )
+
+
+def test_gjr_background_and_pulses_have_causal_replayable_truth(calibration, settings):
+    from hedging.simulation.gjr import MarketFit, ParametricLaw, fit_tail_df
+
+    # A symmetric two-point market isolates the leverage update at equal |x|.
+    fit = MarketFit(0.0001, 0.00001, 0.1, 0.2, 0.7, np.array([-1.0, 1.0]), 0.0001, 0.2)
+    law = ParametricLaw(fit, fit_tail_df(3.55))
+    assert law.df == 4
+    np.testing.assert_allclose(
+        fit.variance_path(np.array([0.01, 0.01])), [0.0001, 0.00009]
+    )
+    np.testing.assert_allclose(
+        fit.variance_path(np.array([-0.01, 0.01])), [0.0001, 0.00011]
+    )
+    np.testing.assert_allclose(law.hazard([0.0001, 0.00011], 0.004), [0.003, 0.008])
+    config = replace(settings, sample_sessions=100, outlier_duration=1)
+    mechanisms = law.mechanisms(
+        outlier_probability=0.3,
+        outlier_scale=3,
+        volatility_probability=0.3,
+        volatility_duration=3,
+        volatility_multiplier=2.5,
+        beta_jump_probability=0.4,
+        beta_jump_sd=0.3,
+        beta_half_life=1,
+    )
+    args = dict(
+        family_id="gjr-fixture",
+        seed=19,
+        background=law.background,
+        mechanisms=mechanisms,
+        dgp_id=law.dgp_id,
+        dgp_version=law.dgp_version,
+        component_settings=law.parameters(),
+    )
+    full = simulate_family(calibration, config, path_ids=IDS, **args)
+    short = simulate_family(
+        calibration,
+        replace(config, sample_sessions=65),
+        path_ids={"O": IDS["O"]},
+        **args,
+    )
+    short.verify()
+    o = full.truth.loc[full.truth.mechanism.eq("O")]
+    assert_frame_equal(
+        short.truth.reset_index(drop=True),
+        o.iloc[: len(short.truth)].reset_index(drop=True),
+    )
+    assert o.shock_start.any()
+    assert (o.additive_shock.ne(0) == o.shock_start).all()
+    assert o.loc[o.shock_start, "additive_shock"].abs().nunique() == o.shock_start.sum()
+    observed = full.history.at_session_closes().merge(
+        full.truth, on=["series_id", "session"]
+    )
+    assert "market_variance" not in full.history.at_session_closes()
+    for _, rows in observed.groupby("series_id"):
+        np.testing.assert_allclose(
+            fit.variance_path(rows.market_excess), rows.market_variance
+        )
+    innovations = (
+        observed.stock_excess
+        - observed.true_beta * observed.market_excess
+        - observed.additive_shock
+    ) / observed.residual_multiplier
+    piv = observed.assign(innovation=innovations).pivot(
+        index="session", columns="mechanism", values="innovation"
+    )
+    for state in ("O", "B", "V"):
+        np.testing.assert_allclose(piv[state], piv.N, atol=1e-15)
+    assert (
+        np.diff(full.truth.query("mechanism=='V' and shock_start").session) >= 3
+    ).all()

@@ -15,8 +15,10 @@ __all__ = [
     "FeatureSettings",
     "ReferenceResult",
     "FEATURE_COLUMNS",
+    "ENGINEERED_FEATURE_COLUMNS",
     "estimate_reference",
     "build_features",
+    "build_engineered_features",
 ]
 
 
@@ -331,3 +333,68 @@ def build_features(
             )
         frames.append(_features_one(group, settings))
     return pd.concat(frames, ignore_index=True)
+
+
+ENGINEERED_FEATURE_COLUMNS = (
+    *FEATURE_COLUMNS,
+    "rms5_ratio",
+    "rms20_ratio",
+    "rms5_to_rms20",
+    "std_mkt_resid_prod_5d",
+    "std_mkt_resid_prod_10d",
+    "abs_market_z",
+    "resid_peak_to_rms_5d",
+    "r2_20_minus_126",
+    "upside_beta_126",
+    "downside_beta_126",
+)
+
+
+def build_engineered_features(
+    reference: ReferenceResult, settings: FeatureSettings
+) -> pd.DataFrame:
+    """Append ten dimensionless close-time features to the unmodified default delivery.
+
+    Missing denominators and insufficient history stay missing. Return regressions
+    use authorized stock/market update pairs. All windows count market sessions.
+    """
+    base = build_features(reference, settings)
+    observed = reference.rows.set_index(["series_id", "session"], verify_integrity=True)
+    parts = []
+    for series_id, z in base.groupby("series_id", sort=False):
+        z = z.copy()
+        rows = observed.loc[series_id].reindex(z.session).set_axis(z.index)
+        residual = rows.residual
+        scale = rows.scale_before.where(rows.scale_before > 0)
+        prior_energy = residual.shift(1).pow(2)
+        z["rms5_ratio"] = prior_energy.rolling(5).mean().pow(0.5) / scale
+        z["rms20_ratio"] = prior_energy.rolling(20).mean().pow(0.5) / scale
+        z["rms5_to_rms20"] = z.rms5_ratio / z.rms20_ratio.where(z.rms20_ratio > 0)
+
+        # The scale of each day's market shock is known at the preceding close.
+        market_z = z.market_excess / z.market_volatility.where(z.market_volatility > 0)
+        u = z.standardized_residual
+        score = market_z * u
+        z["std_mkt_resid_prod_5d"] = score.rolling(5).mean()
+        z["std_mkt_resid_prod_10d"] = score.rolling(10).mean()
+        z["abs_market_z"] = market_z.abs()
+        rms_u = u.pow(2).rolling(5).mean().pow(0.5)
+        z["resid_peak_to_rms_5d"] = u.abs().rolling(5).max() / rms_u.where(rms_u > 0)
+
+        x = rows.market_excess.where(rows.update_applied)
+        y = rows.stock_excess.where(rows.update_applied)
+
+        def r_squared(window):
+            corr = x.rolling(window).corr(y)
+            return corr.where(np.isfinite(corr)).clip(-1, 1).pow(2)
+
+        z["r2_20_minus_126"] = r_squared(20) - r_squared(126)
+        for name, side in (("upside_beta_126", x > 0), ("downside_beta_126", x < 0)):
+            # Filter within the trailing calendar window, not the last 126 sign-days.
+            selected_x = x.where(side)
+            window_x = selected_x.rolling(126, min_periods=20)
+            variance = window_x.var()
+            slope = window_x.cov(y.where(side)) / variance.where(variance > 0)
+            z[name] = slope.where(np.arange(len(z)) >= 125)
+        parts.append(z)
+    return pd.concat(parts, ignore_index=True)

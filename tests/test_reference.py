@@ -9,9 +9,11 @@ import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.reference import (
+    ENGINEERED_FEATURE_COLUMNS,
     FEATURE_COLUMNS,
     FeatureSettings,
     ReferenceSettings,
+    build_engineered_features,
     build_features,
     estimate_reference,
 )
@@ -215,3 +217,82 @@ def test_restored_reference_rows_cannot_change_lags_or_compress_a_session():
     assert_frame_equal(build_features(ref, FEATURES), build_features(reverse, FEATURES))
     with pytest.raises(ValueError, match="each expected session"):
         build_features(replace(ref, rows=ref.rows.drop(index=1)), FEATURES)
+
+
+def test_engineered_features_have_known_units_windows_and_signal_time():
+    rng = np.random.default_rng(104)
+    x = rng.normal(0, 0.012, 280)
+    x[::13] = 0
+    y = 0.003 + np.where(x > 0, 1.5, 0.45) * x + rng.normal(0, 0.008, len(x))
+    spec = replace(FEATURES, lookback_sessions=20, min_periods=20)
+    ref = fit(observations(x, y))
+    z = build_engineered_features(ref, spec)
+    assert_frame_equal(
+        z.loc[:, ["series_id", "session", *FEATURE_COLUMNS]], build_features(ref, spec)
+    )
+    names = ENGINEERED_FEATURE_COLUMNS[len(FEATURE_COLUMNS) :]
+    assert list(z.columns[-10:]) == list(names)
+    t = 211  # numpy row index; session t+1
+    r = ref.rows.reset_index(drop=True)
+    u = (r.residual / r.scale_before).to_numpy()
+
+    def rms(a):
+        return np.sqrt(np.mean(a * a))
+
+    e = r.residual.to_numpy()
+    prod = np.array(
+        [x[k] / x[k - 20 : k].std(ddof=1) * u[k] for k in range(t - 9, t + 1)]
+    )
+
+    def paired(window):
+        return x[t + 1 - window : t + 1], y[t + 1 - window : t + 1]
+
+    xx, yy = paired(126)
+
+    def conditional(mask):
+        return np.linalg.lstsq(
+            np.c_[np.ones(mask.sum()), xx[mask]], yy[mask], rcond=None
+        )[0][1]
+
+    expected = [
+        rms(e[t - 5 : t]) / r.scale_before.iloc[t],
+        rms(e[t - 20 : t]) / r.scale_before.iloc[t],
+        rms(e[t - 5 : t]) / rms(e[t - 20 : t]),
+        np.mean(prod[-5:]),
+        np.mean(prod),
+        abs(x[t]) / x[t - 20 : t].std(ddof=1),
+        max(abs(u[t - 4 : t + 1])) / rms(u[t - 4 : t + 1]),
+        np.corrcoef(*paired(20))[0, 1] ** 2 - np.corrcoef(xx, yy)[0, 1] ** 2,
+        conditional(xx > 0),
+        conditional(xx < 0),
+    ]
+    np.testing.assert_allclose(
+        z.loc[t, list(names)].to_numpy(dtype=float), expected, rtol=1e-9
+    )
+    # Alter the actual stock AND market returns strictly after t and redo the fit from scratch.
+    x1, y1 = x.copy(), y.copy()
+    x1[t + 1 :] *= -1.8
+    y1[t + 1 :] += 0.08
+    later = build_engineered_features(fit(observations(x1, y1)), spec)
+    assert_frame_equal(z.iloc[: t + 1], later.iloc[: t + 1], check_exact=True)
+    # Same-unit rescaling preserves all ten features.
+    scaled = build_engineered_features(fit(observations(2 * x, 2 * y)), spec)
+    np.testing.assert_allclose(
+        z.loc[t:, list(names)], scaled.loc[t:, list(names)], rtol=1e-8, atol=1e-12
+    )
+    # The sign-specific slope uses a calendar window and rejects insufficient support.
+    x2 = abs(x)
+    x2[t - 18 : t + 1] = -abs(x[t - 18 : t + 1])
+    z2 = build_engineered_features(fit(observations(x2, y)), spec)
+    assert pd.isna(z2.at[t, "downside_beta_126"]) and np.isfinite(
+        z2.at[t, "upside_beta_126"]
+    )
+    y2 = y.copy()
+    y2[t] += 0.2
+    at_close = build_engineered_features(fit(observations(x, y2)), spec)
+    np.testing.assert_array_equal(
+        at_close.loc[t, list(names[:3])], z.loc[t, list(names[:3])]
+    )
+    assert not np.isclose(
+        at_close.at[t, "std_mkt_resid_prod_5d"], z.at[t, "std_mkt_resid_prod_5d"]
+    )

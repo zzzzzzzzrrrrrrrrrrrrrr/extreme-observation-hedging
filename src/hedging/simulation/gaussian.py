@@ -19,7 +19,7 @@ from hedging.domain import MECHANISMS
 from hedging.domain import TradingCalendar, prepare_observations
 
 from .contracts import SimulationOutput
-from .innovations import InnovationSampler, standard_normal
+from .innovations import BackgroundSampler, InnovationSampler, standard_normal
 from .mechanisms import (
     Mechanism,
     MechanismInputs,
@@ -241,6 +241,7 @@ def simulate_family(
     path_ids: Mapping[str, int | str],
     seed: int,
     innovations: InnovationSampler = standard_normal,
+    background: BackgroundSampler | None = None,
     mechanisms: Mapping[str, Mechanism] | None = None,
     dgp_id: str = "gaussian",
     dgp_version: str = _DGP_VERSION,
@@ -256,6 +257,8 @@ def simulate_family(
     Consumers pass only the observable history into reference and features.
     Truth columns describe the mechanism on every date, including quiet dates.
 
+    A background sampler may jointly supply the market, unit stock innovations
+    and its pre-session market variance for the mechanism rules.
     Bind compatible innovation/mechanism alternatives at composition time. A
     mechanism mapping replaces only its named entries; other states retain
     their scenario settings. Custom components require an explicit changed
@@ -284,7 +287,9 @@ def simulate_family(
         raise ValueError("Supply nonempty DGP and version identities")
     if mechanisms is not None and set(mechanisms).difference(MECHANISMS):
         raise ValueError("Replace mechanisms by their N/O/V/B names")
-    custom = innovations is not standard_normal or bool(mechanisms)
+    custom = (
+        innovations is not standard_normal or bool(mechanisms) or background is not None
+    )
     if custom and (dgp_id, dgp_version) == ("gaussian", _DGP_VERSION):
         raise ValueError(
             "Custom components require an explicit changed DGP identity/version"
@@ -347,8 +352,23 @@ def simulate_family(
     n = int(scenario.warmup_sessions) + int(scenario.sample_sessions)
     calendar = TradingCalendar(range(1, n + 1), previous_session=0)
     sessions = calendar.sessions
-    x = market_sd * innovations(market_rng, n)
-    epsilon = scale * innovations(noise_rng, n)
+    market_variance = None
+    if background is None:
+        x = market_sd * innovations(market_rng, n)
+        epsilon = scale * innovations(noise_rng, n)
+    else:
+        draw = background(market_rng, noise_rng, n, market_sd)
+        x = np.asarray(draw.market, dtype=float)
+        epsilon = scale * np.asarray(draw.stock_innovations, dtype=float)
+        market_variance = np.asarray(draw.market_variance, dtype=float)
+        if (
+            market_variance.shape != (n,)
+            or not np.isfinite(market_variance).all()
+            or (market_variance <= 0).any()
+        ):
+            raise ValueError(
+                "Supply one finite positive predictable market variance per session"
+            )
     if x.shape != (n,) or epsilon.shape != (n,):
         raise ValueError("Innovations must supply one value per requested session")
     _check_total_return(x, scenario.risk_free_return, "market", family_id)
@@ -361,7 +381,7 @@ def simulate_family(
         }
     )
     market_identity = entropy + market_sd.hex().encode()
-    if innovations is not standard_normal:
+    if background is not None or innovations is not standard_normal:
         # A changed distribution can change the market realization while
         # preserving its underlying primitive innovation group.
         market_identity += x.astype("<f8", copy=False).tobytes()
@@ -390,6 +410,8 @@ def simulate_family(
         spec["component_settings"] = dict(component_settings)
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode())
     digest.update(x.astype("<f8", copy=False).tobytes())
+    if market_variance is not None:
+        digest.update(market_variance.astype("<f8", copy=False).tobytes())
     stocks = []
     labels = []
     for mechanism in MECHANISMS:
@@ -397,7 +419,9 @@ def simulate_family(
             continue
         arrival_rng, size_rng = mechanism_streams[mechanism]
         path = state_functions[mechanism](
-            MechanismInputs(n, base_beta, scale, arrival_rng, size_rng, innovations)
+            MechanismInputs(
+                n, base_beta, scale, arrival_rng, size_rng, innovations, market_variance
+            )
         )
         beta, starts, additive, multiplier, jumps = _mechanism_arrays(path, n)
         y = beta * x + multiplier * epsilon + additive
@@ -436,6 +460,8 @@ def simulate_family(
                 }
             )
         )
+        if market_variance is not None:
+            labels[-1]["market_variance"] = market_variance
     history = prepare_observations(
         calendar,
         sorted(keys.values()),

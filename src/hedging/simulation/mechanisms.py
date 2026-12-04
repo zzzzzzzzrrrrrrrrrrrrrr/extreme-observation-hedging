@@ -33,6 +33,7 @@ class MechanismInputs:
     arrival_rng: np.random.Generator | None
     size_rng: np.random.Generator | None
     innovations: InnovationSampler
+    market_variance: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
