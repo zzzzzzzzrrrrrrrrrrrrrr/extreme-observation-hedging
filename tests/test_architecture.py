@@ -573,8 +573,8 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
         ),
         (
             "models/api/inputs.py",
-            "from hedging.legacy_pickle import load_research_pickle\n",
-            "Acquisition and historical",
+            "from hedging.real_data.wrds_cohort import extract_cohort\n",
+            "Cohort acquisition is an explicit entry point",
         ),
         (
             "reference/__init__.py",

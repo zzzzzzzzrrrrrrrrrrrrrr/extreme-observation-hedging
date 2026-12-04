@@ -89,6 +89,7 @@ def test_empirical_account_uses_its_protocol_and_recovers_interrupted_outputs(
         feature_spec_id=s["feature_id"],
         reference=asdict(s["ew"]),
         features=asdict(s["features_config"]),
+        update_selection=asdict(s["selection"]),
     )
     fitted.update(
         reference_settings=s["ew"],
@@ -109,6 +110,14 @@ def test_empirical_account_uses_its_protocol_and_recovers_interrupted_outputs(
         fitted,
         build,
     )
+    with pytest.raises((KeyError, ValueError)):
+        helpers["experiment_features"](
+            s["reference"],
+            s["features_config"],
+            {k: v for k, v in specification.items() if k != "update_selection"},
+            fitted,
+            build,
+        )
     changed = replace(s["features_config"], event_threshold=1)
     with pytest.raises(ValueError, match="feature specification"):
         helpers["experiment_features"](
@@ -238,7 +247,38 @@ def test_empirical_account_uses_its_protocol_and_recovers_interrupted_outputs(
     assert shorter["daily"].session.min() == later_start
 
 
-def test_archived_accounts_require_evidence_for_the_selected_model_pair(example):
+def test_study_inputs_cover_every_daily_parquet_read_by_replay(tmp_path):
+    helper = Path(__file__).resolve().parents[1] / "notebooks" / "empirical_accounts.py"
+    verify = run_path(str(helper))["verify_study_inputs"]
+    (tmp_path / "daily").mkdir()
+    (tmp_path / "manifest.json").write_text("{}")
+    frame = pd.DataFrame({"series_id": [1]})
+    files = [
+        "manifest.json",
+        "cohort.parquet",
+        "factors.parquet",
+        "daily/first.parquet",
+    ]
+    for name in files[1:]:
+        frame.to_parquet(tmp_path / name)
+    hashes = {
+        name: sha256((tmp_path / name).read_bytes()).hexdigest() for name in files
+    }
+    verify(tmp_path, hashes)
+
+    extra = tmp_path / "daily" / "second.parquet"
+    frame.to_parquet(extra)
+    assert len(pd.read_parquet(tmp_path / "daily")) == 2
+    with pytest.raises(ValueError, match="Study input"):
+        verify(tmp_path, hashes)
+    hashes["daily/second.parquet"] = sha256(extra.read_bytes()).hexdigest()
+    verify(tmp_path, hashes)
+    extra.unlink()
+    with pytest.raises(ValueError, match="Study input"):
+        verify(tmp_path, hashes)
+
+
+def test_account_reuse_requires_evidence_for_the_selected_model_pair(example):
     helpers = run_path(
         str(Path(__file__).resolve().parents[1] / "notebooks/empirical_accounts.py")
     )
@@ -261,21 +301,25 @@ def test_archived_accounts_require_evidence_for_the_selected_model_pair(example)
         ),
     )
     identity = dict(
-        numeric_training_and_probability_calibration_inputs_identical=True, **deltas
+        numeric_training_and_probability_calibration_inputs_identical=True,
+        statuses_identical=True,
+        **pair,
+        **deltas,
     )
 
     def check(evidence, rows=comparisons, hashes=pair, config="frozen-settings"):
         helpers["require_account_reuse"](
-            evidence, rows, fitted, baseline, hashes, config, pair
+            evidence, rows, fitted, baseline, hashes, config
         )
 
     check(identity)
-    bound = {**identity, **pair, "statuses_identical": True}
-    check(bound)
+    for missing in (*pair, "statuses_identical"):
+        with pytest.raises(ValueError, match="account reuse"):
+            check({k: v for k, v in identity.items() if k != missing})
     for changed in (
-        {**bound, "corrected_model_sha256": "another-model"},
-        {**bound, "max_state_prediction_difference": 1e-15},
-        {**bound, "statuses_identical": False},
+        {**identity, "corrected_model_sha256": "another-model"},
+        {**identity, "max_state_prediction_difference": 1e-15},
+        {**identity, "statuses_identical": False},
     ):
         with pytest.raises(ValueError, match="account reuse"):
             check(changed)

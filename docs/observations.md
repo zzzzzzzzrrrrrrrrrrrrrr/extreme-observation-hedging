@@ -34,8 +34,7 @@ market coverage. Preserve the original membership and raw extract alongside any
 derived data. Real requests require [authorized data access](data-access.md).
 
 Use `python -m hedging.real_data.wrds_cohort --help` to inspect the
-acquisition CLI without opening a connection. This replaces
-`python -m hedging.wrds_cohort` with the same arguments.
+acquisition CLI without opening a connection.
 
 ## Read the saved 500-stock study
 

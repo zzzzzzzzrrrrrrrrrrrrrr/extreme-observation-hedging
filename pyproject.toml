@@ -128,9 +128,9 @@ forbidden_modules = ["sqlalchemy", "psycopg2", "wrds", "lseg", "databento"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Acquisition and historical artifact loading are explicit entry points"
+name = "Cohort acquisition is an explicit entry point"
 type = "protected"
-protected_modules = ["hedging.real_data.wrds_cohort", "hedging.legacy_pickle"]
+protected_modules = ["hedging.real_data.wrds_cohort"]
 allowed_importers = []
 
 [[tool.importlinter.contracts]]
