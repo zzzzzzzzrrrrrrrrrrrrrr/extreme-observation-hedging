@@ -132,10 +132,8 @@ itself a reason to remove a research tool. Review the TOML and lockfile together
 when dependencies change. Do not use ad hoc `uv pip install` commands to maintain
 the managed environment.
 
-`requirements.txt` retains the original package pins as a historical migration
-baseline. It is not an installation source and must not be updated alongside
-dependency changes; `pyproject.toml` and `uv.lock` are the maintained dependency
-records. Other platforms may select different platform-specific entries from
+`pyproject.toml` and `uv.lock` are the maintained dependency records.
+Other platforms may select different platform-specific entries from
 the same lockfile; Windows and macOS have not been tested end to end.
 
 Select the environment's interpreter as the notebook kernel. Launching
@@ -302,6 +300,14 @@ extract. It checks saved membership against formation records and coverage
 through 2025. When `selected_stocks_2005.csv` is present, it also checks that
 independently recorded membership. The fixed stock list is
 `cohort_2005_ciz/cohort.parquet` under the configured data directory.
+
+Run `empirical-calibration.ipynb`, `empirical-simulation.ipynb` and
+`empirical-sequential.ipynb` in that order to produce the baseline under
+`reports/reruns/empirical-analysis/`. The companion notebooks
+`reference-support-diagnostics.ipynb`, `reference-simulation-sensitivity.ipynb`
+and `reference-impact-sensitivity.ipynb` use that baseline in the order listed.
+The market-mismatch draft reads the current calibration. The mechanism-ablation
+draft uses the current simulation, support diagnostics and fitted sensitivity model.
 
 Each research report has one executable notebook. The empirical notebooks also
 use the shared `empirical_accounts.py` and `simulation_population.py` helpers

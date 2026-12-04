@@ -59,14 +59,12 @@ Checkpoints with a missing or incorrect checksum are recomputed for that stock.
 
 The empirical replay builds validation features from the development settings
 and checks their version against the fitted model before reading a checkpoint.
-The readiness sensitivity borrows unchanged accounts only under the original
-account settings, after checking the frozen account and market input digests.
-The notebook consumes the support and simulation reruns together when present,
-with the original companion pair available for historical reproduction. Both model file digests must match the fit comparison, all
-calibration families must retain their forecast statuses, and the recorded
-probability, state and direct prediction differences must be zero. The first
-archived run recorded the two model digests in its impact manifest. If evidence
-is missing or disagrees, the notebook stops before borrowing any account.
+The readiness sensitivity uses the baseline replay, support diagnostics and
+simulation comparison produced under `reports/reruns/`. Before reusing accounts,
+it checks the replay configuration, account bundle and market inputs. Both model
+file digests must match the fit comparison, all calibration families must retain
+their forecast statuses, and the recorded probability, state and direct
+prediction differences must be zero. Missing or inconsistent evidence stops reuse.
 
 `hedging.evaluation.hedge_effectiveness(gross_mse, unhedged_mse)` takes the
 paired, aggregated MSE series and returns a fraction. A zero or missing baseline

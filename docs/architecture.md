@@ -74,6 +74,8 @@ count does not define a subsystem boundary.
 Reusable computations belong in `src` when they need independent tests or
 repeated use. There is no obligatory experiments package. Notebooks may start
 from verified intermediate artifacts rather than regenerate their inputs.
+Current producers record the settings and identities their consumers require.
+Reproduce an archived experiment with its recorded code revision and inputs.
 
 ## Logical Data Flow
 

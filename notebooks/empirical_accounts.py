@@ -12,6 +12,7 @@ import time
 
 import numpy as np
 import pandas as pd
+import pyarrow.dataset as ds
 from statsmodels.regression.rolling import RollingOLS, RollingWLS
 
 from hedging.evaluation import (
@@ -29,6 +30,20 @@ from hedging.models.prior_adjustment import adjust_prior
 from hedging.real_data.cohort_io import SPY_PERMNO
 from hedging.strategy import hedge_instructions, replay_returns, revision_targets
 from hedging.strategy.accounting import ReplayPolicy
+
+
+def verify_study_inputs(study, expected_hashes):
+    daily_files = ds.dataset(study / "daily", format="parquet").files
+    filenames = {"manifest.json", "cohort.parquet", "factors.parquet"}
+    filenames.update(Path(path).relative_to(study).as_posix() for path in daily_files)
+    if filenames != set(expected_hashes):
+        raise ValueError("Study input files differ from the calibration run")
+    for filename, expected in expected_hashes.items():
+        with (study / filename).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                raise ValueError(
+                    f"Study input differs from the calibration run: {filename}"
+                )
 
 
 def previous_study_session(study, first):
@@ -56,10 +71,7 @@ def experiment_features(reference, settings, specification, fitted, build):
         or any(parameters.get(k) != v for k, v in specification["reference"].items())
         or reference.update_selection != fitted["selection"]
         or reference.residual_selection != fitted["selection"]
-        or (
-            "update_selection" in specification
-            and specification["update_selection"] != asdict(reference.update_selection)
-        )
+        or specification["update_selection"] != asdict(reference.update_selection)
         or rule != fitted["metadata"].get("rule")
         or (rule is None) != ("support_rule" not in parameters)
         or (
@@ -102,7 +114,6 @@ def require_account_reuse(
     baseline_manifest,
     hashes,
     baseline_config_sha,
-    legacy_pair,
 ):
     """Verify the frozen control and the companion fits before borrowing any account."""
     keys = (
@@ -110,17 +121,17 @@ def require_account_reuse(
         "max_state_prediction_difference",
         "max_direct_prediction_difference",
     )
-    # The first archived identity table predates digest columns. Its impact
-    # manifest recorded both files independently, and its per-family table includes status.
-    pair = identity if any(k in identity for k in hashes) else legacy_pair
     metadata = fitted["metadata"]
     if (
         baseline_manifest["configuration_sha256"] != baseline_config_sha
-        or baseline_manifest["model_sha256"] != hashes["old_model_sha256"]
-        or any(pair.get(k) != v for k, v in hashes.items())
+        or baseline_manifest["model_sha256"] != hashes.get("old_model_sha256")
+        or any(
+            not hashes.get(key) or identity.get(key) != hashes[key]
+            for key in ("old_model_sha256", "corrected_model_sha256")
+        )
         or identity.get("numeric_training_and_probability_calibration_inputs_identical")
         is not True
-        or (pair is identity and identity.get("statuses_identical") is not True)
+        or identity.get("statuses_identical") is not True
         or metadata.get("fit_input_numeric_identity") is not True
         or metadata.get("public_identity_refit_only") is not True
         or any(
@@ -137,7 +148,7 @@ def require_account_reuse(
         or not comparisons[list(keys)].eq(0).all(axis=None)
     ):
         raise ValueError(
-            "Archived account reuse requires evidence for equivalent fits and the original replay configuration"
+            "Baseline account reuse requires evidence for equivalent fits and the same replay configuration"
         )
 
 

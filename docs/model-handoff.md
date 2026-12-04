@@ -242,13 +242,9 @@ published artifact are rejected, including edits to nested forecast provenance.
 `hedging.strategy.hedge_instructions(forecasts, strategy_id=..., hedge_id=..., band=..., limits=...)` publishes an instruction for the next session from the two-session forecast. `revision_targets(forecasts, limits=...)` computes A's common-start target using the preceding signal's three-session forecast for the same date. Event selection, fills, actual positions and performance belong to the experiment and replay stages.
 
 
-For trusted empirical calibration and fitted-model pickles saved before this
-package layout, use `hedging.legacy_pickle.load_research_pickle(stream)` after
-checking the file against its recorded hash. This opt-in reader resolves the
-archived class paths. Keep the original files and manifests. Reproduce historical
-checkpoints with their recorded source revision and executed notebook. Stored
-prediction and Gaussian-family content seals can include serialized class paths;
-verify those deliveries under their original version before reissuing them.
+Current experiments load their trusted calibration and fitted-model pickles
+with `pickle.load`. To reproduce a historical run, use its recorded source
+revision, original artifacts and manifests.
 
 ### Hand off a reference or fitted forecast to replay
 
