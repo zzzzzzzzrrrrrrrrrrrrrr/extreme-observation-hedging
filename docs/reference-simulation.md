@@ -5,6 +5,9 @@ defines the estimates, simulation mechanisms and targets. This example runs M2
 from the project environment using synthetic data. All dates, selections,
 windows, scenario parameters and split counts below are fixture choices.
 
+For the final Step 7 generating law and its private calibration inputs, see the
+[fixed-market simulator guide](fixed-market-simulator.md).
+
 ## 1. Fit a reference on the permitted history
 
 For a real run, pass the `history` from an authorized, calendar-bounded
