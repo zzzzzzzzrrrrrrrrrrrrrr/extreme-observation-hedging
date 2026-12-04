@@ -5,9 +5,13 @@ import pandas as pd
 import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.models.contracts import Experiment, Forecasts, Signals, forecast_grid
-from hedging.models.reference import reference_forecasts
-from hedging.reference import FEATURE_COLUMNS, ReferenceSettings, estimate_reference
+from hedging.models.api import Experiment, Forecasts, Signals, forecast_grid
+from hedging.models.methods.reference_forecast import (
+    carry_forward_levels,
+    reference_forecasts,
+)
+from hedging.features import FEATURE_COLUMNS
+from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 from hedging.strategy.decision import hedge_instructions, revision_targets
 
 
@@ -61,6 +65,20 @@ def test_historical_post_update_level_uses_only_observed_beta_and_the_actual_tar
     assert rows.loc[(8, 2), "beta_level"] == pytest.approx(2)
     assert rows.loc[(5, 3), "target_session"] == 17
     assert rows.loc[(28, 2), "status"] == "outside_clock"
+    saved = carry_forward_levels(
+        forecast.signals,
+        method_id=forecast.method_id,
+        provenance={
+            "forecast_rule": "carry_signal_close_estimate",
+            "revision_anchor": "EW2",
+        },
+    )
+    pd.testing.assert_frame_equal(saved.rows, forecast.rows)
+    assert saved.provenance == {
+        "reference_spec_id": "EW2",
+        "forecast_rule": "carry_signal_close_estimate",
+        "revision_anchor": "EW2",
+    }
     with pytest.raises(ValueError):
         replace(
             forecast,
@@ -78,6 +96,33 @@ def test_historical_post_update_level_uses_only_observed_beta_and_the_actual_tar
     revisions = revision_targets(forecast, limits=(0.0, 1.5))
     row = revisions.set_index("signal_session").loc[11]
     assert row.old_hedge == 1.5 and row.target_ratio == pytest.approx(1.5)
+
+
+def test_reference_forecasts_keep_the_delivered_estimate_when_producer_reuses_its_table():
+    forecast, reference = reference_fixture()
+    rows = pd.DataFrame(
+        {
+            "series_id": ["stock"],
+            "session": [11],
+            "beta_before": [1.0],
+            "beta_after": [1.25],
+        }
+    )
+    delivery = replace(reference, rows=rows)
+    signal_keys = rows[["series_id", "session"]].copy()
+    rows.loc[0, ["session", "beta_after"]] = [17, 3.0]
+
+    published = reference_forecasts(
+        delivery,
+        calendar=forecast.signals.calendar,
+        signal_keys=signal_keys,
+        source_id="tape",
+        reference_spec_id="independent",
+        method_id="carry",
+    )
+    assert published.rows.signal_session.tolist() == [11, 11]
+    assert published.rows.target_session.tolist() == [20, 28]
+    assert published.rows.beta_level.tolist() == [1.25, 1.25]
 
 
 def test_named_fallback_preserves_unavailable_primary_and_uses_only_same_key_and_source():

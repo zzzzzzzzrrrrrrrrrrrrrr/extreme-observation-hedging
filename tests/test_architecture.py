@@ -18,79 +18,95 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 REAL_DATA = "hedging.real_data"
 SIM = "hedging.simulation"
 DOMAIN = "hedging.domain"
-OBS = f"{DOMAIN}.observations"
-STATES = f"{DOMAIN}.mechanisms"
-PANEL = f"{REAL_DATA}.panel"
-ACQUISITION = f"{REAL_DATA}.wrds_cohort"
-CONTRACTS = f"{SIM}.contracts"
+SIM_API = f"{SIM}.api"
+GAUSSIAN = f"{SIM}.methods.gaussian"
+REFERENCE = "hedging.reference"
+FEATURES = "hedging.features"
 MODELS = "hedging.models"
-PREDICTIONS = f"{MODELS}.contracts"
+MODEL_API = f"{MODELS}.api"
+METHODS = f"{MODELS}.methods"
+MODEL_ROLES = {
+    "state",
+    "regressors",
+    "conditional_beta",
+    "direct_beta",
+    "calibration",
+    "reference_forecast",
+}
 STRATEGY = "hedging.strategy"
-DECISION = f"{STRATEGY}.decision"
-REPLAY = f"{STRATEGY}.replay"
 EVALUATION = "hedging.evaluation"
-COVERAGE = f"{EVALUATION}.coverage"
-INFERENCE = f"{EVALUATION}.inference"
 
-# Facades publish the owner's original objects without wrapping calculations.
-OBSERVATION_API = [
-    "ObservationHistory",
-    "PairSelection",
-    "TradingCalendar",
-    "prepare_observations",
+# Promised import paths. The files implementing these names may change.
+SIMULATION_EXPORTS = [
+    "SimulationOutput",
+    "FamilyRequest",
+    "FamilyGenerator",
+    "run_monte_carlo",
 ]
-FACADE_OWNERS = {
-    DOMAIN: {STATES: ["MECHANISMS"], OBS: OBSERVATION_API},
-    MODELS: {
-        PREDICTIONS: [
-            "Experiment",
-            "Signals",
-            "ReferenceInputs",
-            "Probabilities",
-            "ExpertLevels",
-            "Forecasts",
-        ]
-    },
-    STRATEGY: {
-        DECISION: ["hedge_instructions", "revision_targets"],
-        REPLAY: ["replay_shares", "replay_returns"],
-    },
-    EVALUATION: {
-        COVERAGE: ["expected_sessions", "reconcile"],
-        f"{EVALUATION}.revisions": [
-            "expected_event_keys",
-            "paired_event_losses",
-            "score_revisions",
-            "select_events",
-        ],
-        f"{EVALUATION}.forecasts": ["evaluate_beta_forecasts"],
-        f"{EVALUATION}.replays": ["evaluate_replays"],
-        INFERENCE: ["calendar_block_interval", "family_interval"],
-    },
-    REAL_DATA: {
-        PANEL: ["CizPreparation", "prepare_ciz_observations", "load_study_observations"]
-    },
-    SIM: {
-        CONTRACTS: ["SimulationOutput"],
-        f"{SIM}.monte_carlo": ["FamilyRequest", "FamilyGenerator", "run_monte_carlo"],
-    },
-    "finance_data_access": {
-        "finance_data_access.clients": ["DataAccess"],
-        "finance_data_access.config": [
-            "Settings",
-            "WRDSConfig",
-            "LSEGConfig",
-            "DatabentoConfig",
-        ],
-        "finance_data_access.databento": ["DatabentoAdapter"],
-        "finance_data_access.lseg": ["LSEGAdapter"],
-        "finance_data_access.wrds": ["WRDSAdapter"],
-        "finance_data_access.errors": [
-            "ConfigurationError",
-            "DataAccessError",
-            "UnsupportedOperationError",
-        ],
-    },
+MODEL_EXPORTS = [
+    "Experiment",
+    "Signals",
+    "ReferenceInputs",
+    "Probabilities",
+    "ExpertLevels",
+    "Forecasts",
+]
+PUBLIC_EXPORTS = {
+    DOMAIN: [
+        "MECHANISMS",
+        "ObservationHistory",
+        "PairSelection",
+        "TradingCalendar",
+        "prepare_observations",
+    ],
+    REFERENCE: ["ReferenceResult", "ReferenceSpecification"],
+    FEATURES: ["FEATURE_COLUMNS", "validate_feature_columns"],
+    MODELS: MODEL_EXPORTS,
+    MODEL_API: [
+        *MODEL_EXPORTS,
+        "forecast_grid",
+        "check_prediction_spec",
+        "observable_matrix",
+        "probability_vector",
+    ],
+    SIM: SIMULATION_EXPORTS,
+    SIM_API: SIMULATION_EXPORTS,
+    STRATEGY: [
+        "hedge_instructions",
+        "revision_targets",
+        "replay_shares",
+        "replay_returns",
+    ],
+    EVALUATION: [
+        "expected_sessions",
+        "reconcile",
+        "expected_event_keys",
+        "paired_event_losses",
+        "score_revisions",
+        "select_events",
+        "evaluate_beta_forecasts",
+        "evaluate_replays",
+        "calendar_block_interval",
+        "family_interval",
+    ],
+    REAL_DATA: [
+        "CizPreparation",
+        "prepare_ciz_observations",
+        "load_study_observations",
+    ],
+    "finance_data_access": [
+        "DataAccess",
+        "Settings",
+        "WRDSConfig",
+        "LSEGConfig",
+        "DatabentoConfig",
+        "DatabentoAdapter",
+        "LSEGAdapter",
+        "WRDSAdapter",
+        "ConfigurationError",
+        "DataAccessError",
+        "UnsupportedOperationError",
+    ],
 }
 
 
@@ -106,20 +122,36 @@ def _sources():
 def _subsystem(name):
     if name.startswith("finance_data_access"):
         return "finance_data_access"
-    if name.startswith((f"{MODELS}.classifiers.", f"{MODELS}.regressors.")):
-        return ".".join(name.split(".")[:4])
-    # Simulation components and strategy owners retain their private helpers.
-    if name.startswith((f"{SIM}.", f"{STRATEGY}.")):
-        return ".".join(name.split(".")[:3])
+    parts = name.split(".")
+    if name.startswith(f"{METHODS}."):
+        return ".".join(parts[:5] if parts[3] in MODEL_ROLES else parts[:4])
+    if name.startswith(f"{GAUSSIAN}."):
+        return ".".join(parts[:5])
+    if len(parts) >= 3 and parts[2] == "methods":
+        return ".".join(parts[:4])
+    if name.startswith(
+        (f"{MODELS}.", f"{SIM}.", f"{REFERENCE}.", f"{FEATURES}.", f"{STRATEGY}.")
+    ):
+        return ".".join(parts[:3])
     return ".".join(name.split(".")[:2])
 
 
-def _exports(tree):
-    for node in tree.body:
+def _exports(module, trees):
+    for node in trees[module].body:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
         ):
             return set(ast.literal_eval(node.value))
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 1
+            and f"{module}.{node.module}" in trees
+            and any(
+                n.name == "__all__" and n.asname in {None, "__all__"}
+                for n in node.names
+            )
+        ):
+            return _exports(f"{module}.{node.module}", trees)
     return None
 
 
@@ -140,8 +172,8 @@ def _public_access(module, path, trees):
         # These are the only type-only edges omitted by the declarations.
         expected = {
             "hedging.models.training": ("hedging.models.", "TrainingPopulation"),
-            "hedging.simulation.calibration": (
-                "hedging.simulation.",
+            f"{GAUSSIAN}.calibration": (
+                f"{GAUSSIAN}.",
                 "CalibrationResult",
             ),
         }
@@ -160,12 +192,17 @@ def _public_access(module, path, trees):
 
     def public_symbol(owner, symbol, node):
         # This is the deliberately shared internal fitting implementation.
-        if owner == f"{MODELS}._fitting" and module.startswith(f"{MODELS}."):
+        if owner == f"{METHODS}._fitting" and module.startswith(f"{METHODS}."):
             return
         if owner not in trees or _subsystem(module) == _subsystem(owner):
             return
-        exports = _exports(trees[owner])
-        assert exports is not None and symbol in exports, (
+        exports = _exports(owner, trees)
+        republishes_api = (
+            path.name == "__init__.py"
+            and owner == f"{module}.api"
+            and symbol in {"*", "__all__"}
+        )
+        assert exports is not None and (symbol in exports or republishes_api), (
             module,
             owner,
             symbol,
@@ -189,7 +226,15 @@ def _public_access(module, path, trees):
                 else:
                     public_symbol(owner, name.name, node)
 
+    loaders = {"importlib.import_module", "__import__", "builtins.__import__"}
+    called = {n.func for n in ast.walk(trees[module]) if isinstance(n, ast.Call)}
     for node in ast.walk(trees[module]):
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(
+            node.ctx, ast.Load
+        ):
+            root, dot, suffix = ast.unparse(node).partition(".")
+            if aliases.get(root, root) + dot + suffix in loaders:
+                assert node in called, (module, "aliased dynamic loader", node.lineno)
         if isinstance(node, ast.Attribute):
             prefix = ast.unparse(node.value).split(".")
             owner = ".".join([aliases.get(prefix[0], ""), *prefix[1:]])
@@ -208,10 +253,14 @@ def _public_access(module, path, trees):
         elif isinstance(node, ast.Call):
             root, dot, suffix = ast.unparse(node.func).partition(".")
             name = aliases.get(root, root) + dot + suffix
-            if name in {"importlib.import_module", "__import__", "builtins.__import__"}:
+            if name in loaders:
                 # Grimp cannot see computed project imports. Keep those ordinary
                 # imports (inside functions when lazy); adapters may load SDKs.
-                target = ast.literal_eval(node.args[0])
+                target = (
+                    node.args[0].value
+                    if node.args and isinstance(node.args[0], ast.Constant)
+                    else None
+                )
                 assert (
                     module.startswith("finance_data_access.")
                     and isinstance(target, str)
@@ -246,6 +295,12 @@ def test_public_symbols_and_dynamic_dependencies():
             id="dynamic-import",
         ),
         pytest.param(
+            f"{MODEL_API}.inputs",
+            'import importlib as il\nload = il.import_module\nload("hedging.models.methods.state.logistic")',
+            False,
+            id="aliased-dynamic-loader",
+        ),
+        pytest.param(
             f"{STRATEGY}.replay",
             "from .ledger import _value",
             False,
@@ -274,7 +329,7 @@ def test_public_symbols_and_dynamic_dependencies():
         pytest.param(caller, code, allowed, id=f"{owner}-{case}")
         for package, owner, record, operation in (
             (MODELS, "training", "TrainingPopulation", "prepare_population"),
-            (SIM, "calibration", "CalibrationResult", "calibrate"),
+            (GAUSSIAN, "calibration", "CalibrationResult", "calibrate"),
         )
         for caller, code, allowed, case in (
             (
@@ -341,7 +396,9 @@ def test_private_symbol_and_dynamic_import_cannot_bypass_boundaries(
         f"{MODELS}.training": ast.parse(
             '__all__ = ["TrainingPopulation", "prepare_population"]'
         ),
-        f"{SIM}.calibration": ast.parse('__all__ = ["CalibrationResult", "calibrate"]'),
+        f"{GAUSSIAN}.calibration": ast.parse(
+            '__all__ = ["CalibrationResult", "calibrate"]'
+        ),
         f"{STRATEGY}.ledger": ast.parse('__all__ = ["Ledger"]'),
         caller: ast.parse(code),
     }
@@ -367,16 +424,58 @@ def test_exact_module_graph_is_acyclic():
     )
 
 
+def test_share_replay_books_every_close_through_the_public_ledger(monkeypatch):
+    from hedging.domain import TradingCalendar
+    from hedging.strategy.ledger import Ledger
+    from test_execution_ledger import close, policy, price, replay, signals
+
+    committed = []
+
+    class PublicLedger:
+        __slots__ = ("__account",)
+
+        def __init__(self, *args, **kwargs):
+            self.__account = Ledger(*args, **kwargs)
+
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(self.__account, name)
+
+        def book(self, result):
+            row = self.__account.book(result)
+            committed.append(row["session"])
+            return row
+
+    monkeypatch.setattr("hedging.strategy.replay.Ledger", PublicLedger)
+    clock = TradingCalendar([10, 11, 12, 13])
+    market = [close(s, price(10, tradable=s != 12), price(20)) for s in clock.sessions]
+    decisions = signals(clock, [(10, 1.0), (11, 0.0), (12, None)], band=0)
+    rows = replay(clock, market, decisions, policy(), liquidation_session=13)
+    assert committed == list(clock.sessions)
+    assert rows.hedge_shares.tolist() == [2.5, 5.0, 5.0, 0.0]
+
+
 def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_path):
     # Exercise this project's declarations, including root-facade re-exports,
     # rather than reproducing Import Linter's implementation in our own tests.
     checkout = tmp_path / "src"
     shutil.copytree(SRC, checkout, ignore=shutil.ignore_patterns("__pycache__"))
     for package, symbol, facade in (
-        ("models", "Signals", "models"),
-        ("models/classifiers", "ClassifierAlgorithm", "models.contracts"),
-        ("models/regressors", "RegressorAlgorithm", "models.contracts"),
-        ("simulation", "SimulationOutput", "simulation"),
+        ("models/methods", "Signals", "models.api"),
+        (
+            "models/methods/state",
+            "ClassifierAlgorithm",
+            "models.methods.state.protocols",
+        ),
+        (
+            "models/methods/regressors",
+            "RegressorAlgorithm",
+            "models.methods.regressors.protocols",
+        ),
+        ("simulation/methods", "SimulationOutput", "simulation"),
+        ("features/methods", "validate_feature_columns", "features"),
+        ("reference/methods", "ReferenceResult", "reference"),
     ):
         candidate = checkout / "hedging" / package / "alternative"
         candidate.mkdir()
@@ -386,6 +485,11 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
             f"from ._helper import compute\nfrom hedging.{facade} import {symbol}\n",
             encoding="utf-8",
         )
+    # This module is harmless until a public API imports through it.
+    (checkout / "hedging" / "bridge.py").write_text(
+        "from hedging.models.methods.state.logistic import LogisticClassifier\n",
+        encoding="utf-8",
+    )
     command = [
         sys.executable,
         "-B",
@@ -402,39 +506,84 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
     assert baseline.returncode == 0, baseline.stdout + baseline.stderr
     for relative, addition, contract in (
         (
-            "models/classifiers/alternative/compute.py",
-            "from hedging.models.classifiers.logistic import LogisticClassifier\n",
-            "Classifier algorithms",
+            "models/methods/state/alternative/compute.py",
+            "from hedging.models.methods.state.logistic import LogisticClassifier\n",
+            "Model methods",
         ),
         (
-            "models/classifier.py",
-            "from hedging.models.classifiers import LogisticClassifier\n",
-            "Model lifecycles",
+            "models/methods/alternative/compute.py",
+            "from hedging.models.methods.state.logistic import LogisticClassifier\n",
+            "Model method groups",
         ),
         (
-            "simulation/monte_carlo.py",
-            "from hedging.simulation.gaussian import simulate_family\n",
+            "models/methods/state/classifier.py",
+            "from hedging.models.methods.state import LogisticClassifier\n",
+            "Model methods",
+        ),
+        (
+            "models/combination.py",
+            "from hedging.models.prior_adjustment import adjust_prior\n",
+            "Training, prior adjustment",
+        ),
+        (
+            "models/methods/direct_beta/direct.py",
+            "from hedging.models.methods.regressors.ridge import RidgeRegressor\n",
+            "Model methods",
+        ),
+        (
+            "simulation/api/monte_carlo.py",
+            "from hedging.simulation.methods.gaussian import simulate_family\n",
             "Monte Carlo",
         ),
         (
-            "models/alternative/compute.py",
-            "from hedging.models.direct import fit_direct\n",
-            "Model owners",
+            "simulation/methods/gaussian/calibration.py",
+            "def estimate():\n    from hedging.reference.methods.ew import estimate_reference\n",
+            "Models and simulators",
         ),
         (
-            "models/_fitting.py",
-            "from hedging.models.direct import fit_direct\n",
-            "Model owners",
+            "simulation/methods/alternative/compute.py",
+            "from hedging.simulation.methods.gaussian import simulate_family\n",
+            "Simulation generators",
         ),
         (
-            "models/alternative/compute.py",
+            "models/methods/_fitting.py",
+            "from hedging.models.methods.direct_beta.direct import fit_direct\n",
+            "Shared fitting helpers",
+        ),
+        (
+            "models/methods/state/alternative/compute.py",
             "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
-            "    from hedging.models.classifier import FittedClassifier\n",
-            "Model owners",
+            "    from hedging.models.methods.state.classifier import FittedClassifier\n",
+            "Model methods",
+        ),
+        (
+            "features/methods/alternative/compute.py",
+            "from hedging.features.methods.causal import build_features\n",
+            "Reference and feature candidates",
+        ),
+        (
+            "features/api.py",
+            "from hedging.features.methods.alternative import compute\n",
+            "Public APIs",
+        ),
+        (
+            "models/api/inputs.py",
+            "from hedging.bridge import LogisticClassifier\n",
+            "Public APIs",
+        ),
+        (
+            "models/api/inputs.py",
+            "from hedging.legacy_pickle import load_research_pickle\n",
+            "Acquisition and historical",
+        ),
+        (
+            "reference/__init__.py",
+            "from hedging.reference.methods.ew import estimate_reference\n",
+            "Public APIs",
         ),
         (
             "samples.py",
-            "from hedging.simulation.gaussian import simulate\n",
+            "from hedging.simulation.methods.gaussian import simulate_family\n",
             "Samples consume",
         ),
         (
@@ -444,7 +593,7 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
         ),
         (
             "strategy/decision.py",
-            "def bypass():\n    from hedging.models.classifier import FittedClassifier\n",
+            "def bypass():\n    from hedging.models.methods.state.classifier import FittedClassifier\n",
             "Decisions do not",
         ),
     ):
@@ -464,10 +613,11 @@ def test_declarative_contracts_allow_new_owners_and_reject_contamination(tmp_pat
 _IMPORT_PROBE = """
 import importlib, json, os, pathlib, sys
 
-entry, checkout, owners, candidate_owners = sys.argv[1:]
+entry, checkout, expected_names, api_path, candidate_owners = sys.argv[1:]
 candidate_owners = set(json.loads(candidate_owners))
 repo = pathlib.Path(checkout).parent
-owners = json.loads(owners)
+sys.path.insert(0, checkout)
+expected_names = json.loads(expected_names)
 blocked = []
 guarding = True
 def check_import(event, args):
@@ -504,21 +654,24 @@ def loaded_project():
     return {m for m in sys.modules if m.split(".")[0] in {"hedging", "finance_data_access"}}
 
 module = importlib.import_module(entry)
+children = {p for p in candidate_owners if p.startswith(entry + ".")}
+if len(children) > 1:
+    assert not children.intersection(loaded_project()), (entry, "eager candidate import", children)
 if entry in {"hedging", "hedging.paths", "hedging.domain", "hedging.domain.mechanisms", "hedging.strategy", "hedging.strategy.accounting", "hedging.strategy.execution", "hedging.strategy.ledger"}:
     assert not {"numpy", "pandas", "sklearn"}.intersection(sys.modules), entry
-if hasattr(module, "__all__") or owners:
+if entry == "hedging" or expected_names or hasattr(module, "__all__"):
     names = module.__all__
     assert len(set(names)) == len(names) and all(n and not n.startswith("_") for n in names)
     if entry == "hedging":
         assert not names
     for name in names:
         getattr(module, name)
-    if owners:
-        assert set(names) == {name for values in owners.values() for name in values}
-        for owner, names in owners.items():
-            source = importlib.import_module(owner)
-            for name in names:
-                assert getattr(module, name) is getattr(source, name), (entry, name, owner)
+    if expected_names:
+        assert set(expected_names) <= set(names), (entry, names, expected_names)
+    if api_path:
+        api = importlib.import_module(api_path)
+        for name in expected_names:
+            assert getattr(module, name) is getattr(api, name), (entry, name, api_path)
 sys.setprofile(None)
 guarding = False
 assert not blocked, (entry, blocked)
@@ -529,6 +682,8 @@ owner = next((p for p in candidate_owners if entry == p or entry.startswith(p + 
 if owner in candidate_owners:
     peers = candidate_owners - {owner}
     assert not any(m == p or m.startswith(p + ".") for m in loaded for p in peers), (entry, loaded)
+if ".methods" not in entry:
+    assert not any(".methods" in m for m in loaded), (entry, loaded)
 if entry.startswith("hedging.models") and not entry.startswith("hedging.models.training"):
     assert not any(m == p or m.startswith(p + ".") for m in loaded for p in
                    ("hedging.models.training", "hedging.samples", "hedging.simulation")), (entry, loaded)
@@ -543,38 +698,26 @@ assert not forbidden.intersection(sys.modules), (entry, forbidden.intersection(s
 """
 
 
-# Infrastructure names are stable; new model/DGP owners are discovered from
-# the source tree, including implementations organized as private subpackages.
-_SHARED = {
-    "hedging.models.contracts",
-    "hedging.models.training",
-    "hedging.models._fitting",
-    "hedging.models.probabilities",
-    "hedging.models.combination",
-    "hedging.models.reference",
-    "hedging.simulation.contracts",
-    "hedging.simulation.calibration",
-    "hedging.simulation.monte_carlo",
-    "hedging.simulation.mechanisms",
-    "hedging.simulation.innovations",
-    "hedging.models.classifiers",
-    "hedging.models.regressors",
-}
+def _candidate_owners():
+    """Discover alternatives by their physical method boundary, including subpackages."""
+    owners = set()
+    for name in _sources():
+        parts = name.split(".")
+        if len(parts) < 4 or parts[2] != "methods":
+            continue
+        depth = 5 if parts[1] == "models" and parts[3] in MODEL_ROLES else 4
+        if len(parts) >= depth:
+            owners.add(".".join(parts[:depth]))
+    return owners - {
+        f"{METHODS}._fitting",
+        f"{METHODS}.state.protocols",
+        f"{METHODS}.regressors.protocols",
+        f"{REFERENCE}.methods.ew_math",
+    }
 
 
 @pytest.mark.parametrize("entry", sorted(_sources()))
 def test_module_imports_from_checkout_without_side_effects(entry):
-    candidates = {
-        ".".join(
-            name.split(".")[
-                : 4
-                if name.startswith((f"{MODELS}.classifiers.", f"{MODELS}.regressors."))
-                else 3
-            ]
-        )
-        for name in _sources()
-        if name.startswith((f"{MODELS}.", f"{SIM}."))
-    } - _SHARED
     subprocess.run(
         [
             sys.executable,
@@ -584,8 +727,160 @@ def test_module_imports_from_checkout_without_side_effects(entry):
             _IMPORT_PROBE,
             entry,
             str(SRC),
-            json.dumps(FACADE_OWNERS.get(entry, {})),
-            json.dumps(sorted(candidates)),
+            json.dumps(PUBLIC_EXPORTS.get(entry, [])),
+            f"{entry}.api" if entry in {REFERENCE, FEATURES, SIM, MODELS} else "",
+            json.dumps(sorted(_candidate_owners())),
+        ],
+        check=True,
+    )
+
+
+def _exercise_independent_stages():
+    # Run in a fresh interpreter. Both independent deliveries and the downstream
+    # consumers must work with every checked-in method package unavailable.
+    from dataclasses import replace
+
+    from hedging.evaluation import evaluate_replays, expected_sessions
+    from hedging.models import Experiment, Forecasts
+    from hedging.models.api import forecast_grid
+    from hedging.models.combination import combine_forecasts
+    from hedging.models.training import prepare_population
+    from hedging.samples import SamplePlan, build_samples
+    from hedging.simulation import FamilyRequest, run_monte_carlo
+    from hedging.strategy import hedge_instructions, replay_shares
+    from test_execution_ledger import close, policy, price
+    from test_forecast_contracts import adjusted, build_handoff
+    from test_simulation_contracts import schedule, table_family
+
+    def generator(*, family_id, path_ids, seed):
+        return table_family(family_id, (path_ids["N"], path_ids["B"]))
+
+    request = FamilyRequest("hand-family", 7, {"N": "p7", "B": "p2"})
+    (out,) = run_monte_carlo(generator, [request])
+    clock = schedule()
+    plan = SamplePlan(
+        out.path_manifest, family_splits={"hand-family": "training"}, calendars=[clock]
+    )
+    features = out.feature_artifact(
+        lambda history: history.at_session_closes()[
+            ["series_id", "session", "stock_excess"]
+        ],
+        feature_spec_id="one-observable",
+    )
+    reference = out.feature_artifact(
+        lambda history: history.at_session_closes()[["series_id", "session"]].assign(
+            beta_before=1.0
+        ),
+        feature_spec_id="unit-anchor",
+    )
+    batch = build_samples(
+        features,
+        out.truth,
+        clock,
+        plan=plan,
+        reference=reference,
+        feature_columns=("stock_excess",),
+        first_signal=15,
+        last_signal=20,
+        last_target=34,
+    )
+    population = prepare_population(
+        [batch],
+        plan=plan,
+        role="training",
+        weights=1.0,
+        windows=(15, 20, 34),
+        experiment=Experiment(
+            "table-fit", plan.plan_id, "table", "v1", "one-observable", "uniform"
+        ),
+        feature_columns=("stock_excess",),
+    )
+    (signals,) = population.signals()
+    assert signals.feature_columns == ("stock_excess",)
+    targets = population.targets.set_index(["series_id", "session"])
+    assert targets.loc[("p2", 15), ["future_beta_2", "future_beta_3"]].tolist() == [
+        2,
+        3,
+    ]
+
+    case, a, b = build_handoff()
+    # Replace A holding B fixed, and B holding A fixed. The second fixture
+    # signal has N-level 1; the fixed-level expert gives .625 for every state.
+    alternative_a = replace(
+        a, model_id="only-N", rows=a.rows.assign(N=1.0, O=0.0, V=0.0, B=0.0)
+    )
+    levels = b.rows.copy()
+    levels.loc[levels.status.eq("available"), ["N", "O", "V", "B"]] = 0.625
+    alternative_b = replace(b, model_id="constant-expert", rows=levels)
+    forecasts = {
+        "A": combine_forecasts(adjusted(case, alternative_a), b, method_id="A"),
+        "B": combine_forecasts(adjusted(case, a), alternative_b, method_id="B"),
+        "complete": Forecasts(
+            a.signals,
+            a.experiment,
+            "complete",
+            forecast_grid(a.signals).assign(beta_level=-0.375, status="available"),
+            {"training_population_id": a.training_population_id},
+        ),
+    }
+
+    clock = a.signals.calendar
+    stock = case["series_id"]
+    market = [
+        close(day, price(10 + i), price(5 + i), series_id=stock)
+        for i, day in enumerate(clock.sessions)
+    ]
+    accounts = {}
+    expected_levels = {"A": 1.0, "B": 0.625, "complete": -0.375}
+    for name, forecast in forecasts.items():
+        instructions = hedge_instructions(
+            forecast, strategy_id=name, hedge_id="SPY", band=0, limits=(-2, 2)
+        )
+        assert instructions.set_index("signal_session").loc[
+            101, "target_ratio"
+        ] == pytest.approx(expected_levels[name])
+        accounts[name] = replay_shares(
+            clock,
+            market,
+            instructions,
+            series_id=stock,
+            hedge_id="SPY",
+            strategy_id=name,
+            policy=policy(),
+            expected_signals=[100, 101],
+            observation_source_id=a.signals.source_id,
+        )
+    evaluation = evaluate_replays(
+        expected_sessions(clock, [stock], first=100, last=112),
+        accounts,
+        tail_probability=0.2,
+        allowed_exclusions={"no_opening_exposure"},
+    )
+    assert len(evaluation.summary) == len(forecasts)
+    assert evaluation.summary.paired_dates.eq(len(clock.sessions) - 1).all()
+
+
+def test_whole_stage_deliveries_run_with_all_candidate_imports_blocked():
+    code = """
+import runpy, sys
+sys.path[:0] = sys.argv[1:3]
+class NoMethods:
+    def find_spec(self, fullname, path, target=None):
+        if fullname.startswith('hedging.') and 'methods' in fullname.split('.'):
+            raise AssertionError(('concrete method used by a public handoff', fullname))
+sys.meta_path.insert(0, NoMethods())
+runpy.run_path(sys.argv[3])['_exercise_independent_stages']()
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            code,
+            str(SRC),
+            str(Path(__file__).parent),
+            __file__,
         ],
         check=True,
     )

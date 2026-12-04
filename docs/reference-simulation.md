@@ -17,8 +17,11 @@ Here one synthetic stock and hedge stand in for that input.
 import pandas as pd
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import FEATURE_COLUMNS, FeatureSettings, ReferenceSettings
-from hedging.reference import build_features, estimate_reference
+from hedging.features import FEATURE_COLUMNS
+from hedging.features.methods.causal import FeatureSettings
+from hedging.reference.methods.ew import ReferenceSettings
+from hedging.features.methods.causal import build_features
+from hedging.reference.methods.ew import estimate_reference
 
 days = pd.bdate_range("2013-01-22", "2013-02-01")
 clock = TradingCalendar(days, previous_session="2013-01-18")
@@ -51,7 +54,11 @@ during initialization before a beta is available. The candidate uses EW
 centered moments, slope shrinkage toward one and a refitted intercept. Its
 scale is the weighted RMS about the shrunk line. A zero scale can accompany a
 measurable residual; its standardized value and event indicator are missing.
-This candidate requires an identifiable unshrunk slope even at full shrinkage.
+The default EW fit publishes once the cumulative minimum of admitted pairs is
+met and the unshrunk slope is identifiable, even at full shrinkage. Missing
+closes carry the fit forward. The fast and slow slopes use the same cumulative
+rule with their feature-specific minimum. The recent-weight threshold is an
+explicit sensitivity experiment.
 
 `build_features` returns signal keys and the economic inputs in
 `FEATURE_COLUMNS`: prior beta and its candidate conditional standard error,
@@ -64,7 +71,7 @@ transforms and missing-feature choices belong to the fitting protocol.
 ## 2. Calibrate the Gaussian baseline from development
 
 ```python
-from hedging.simulation.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
+from hedging.simulation.methods.gaussian.calibration import CalibrationPeriod, CalibrationSettings, calibrate_simulator
 
 period = CalibrationPeriod(initialization_start=days[0], residual_history_start=days[4],
                            development_start=days[4], development_end=days[-2])
@@ -98,7 +105,7 @@ no market return from the next session.
 ## 3. Generate a family and reuse the observable path
 
 ```python
-from hedging.simulation.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.methods.gaussian import SimulationSettings, simulate_family
 from hedging.samples import SamplePlan, assign_family_splits, build_samples, verify_sample_delivery
 
 roles = assign_family_splits(
@@ -149,13 +156,21 @@ The common caller is `run_monte_carlo(generator, requests)`, exported with
 `FamilyRequest` from `hedging.simulation`. Bind the baseline with
 `partial(simulate_family, calibration, scenario)`; an independent callable uses
 the same `family_id`, `path_ids` and `seed` keywords and returns `SimulationOutput`.
+Each generator receives its own path mapping. The caller checks its output
+against the path mapping captured when the researcher created the request.
 Compatible baseline variants inject `innovations` and named `mechanisms`.
 Custom components declare their DGP identity/version and `component_settings`;
 those settings identify configurations even if realized paths happen to coincide.
 Primitive innovation groups remain paired across compatible variants.
 
-`ReferenceResult.specification` records method identity and scalar parameters;
-EW settings belong to the candidate estimator, not the calibration contract.
+`ReferenceResult.specification` records method identity and scalar parameters.
+The reference delivery checks its stock/session keys and limits access to its
+declared observation window. It copies the input table so the producer can
+reuse it after delivery. Pandas still shares mutable Python objects stored
+inside diagnostic cells. Consumers select their required columns. The default
+causal feature method uses `beta_se_before`, and the historical forecast
+consumes the before/after levels. EW settings and readiness diagnostics belong
+to the candidate estimator.
 
 ## 4. Align targets for a model owner
 
@@ -180,6 +195,8 @@ reference beta, and 36 three-session targets. A class label describes the
 whole trajectory, including quiet dates. The two horizon columns refer to the
 same path at the second and third subsequent exchange closes; the output
 retains the target date, raw level and reason for each unavailable target.
+Sample delivery checks these against the frozen calendar, target cutoff and path life,
+including the distinction between a target outside the window and a missing beta within it.
 The producer declares the observable column names explicitly. A replacement
 feature set retains the signal keys and supplies its own column list. Pass the
 reference anchor separately with `reference=`; it need not be a predictor. Individual predictors can still be missing
@@ -191,11 +208,12 @@ common sample protocol when comparing models on the same task.
 A producer can construct `hedging.simulation.SimulationOutput` from its
 observable history, separate truth and a manifest derived from the requested
 paths and schedule. The public field names are in
-`hedging.simulation.contracts`. Declare the opaque path key, family, fixed
+`hedging.simulation.api.contracts`. Declare the opaque path key, family, fixed
 N/O/V/B mechanism, first session, first eligible signal session, last session
 and full clock identity for each path. Choose public keys and their order
-independently of the label. Truth supplies a row for every session of each
-declared life, including an explicit missing value for an unknown beta.
+independently of the label. Each delivered truth row must match its path’s declared
+family and mechanism. Sample construction requires a row for every session of each
+declared life, with an explicit missing value for an unknown beta.
 
 The caller supplies `dgp_id`, `dgp_version`, `generation_id` and
 `innovation_group_id` when constructing the output. The DGP name and version identify the law and its specification. The generation identifies this concrete
@@ -252,11 +270,14 @@ takes only observable features and fitted artifacts. See the
 [model handoff](model-handoff.md).
 
 Published simulation outputs and supervised samples expose `verify()` and
-`content_id`. Verify an output before extracting/concatenating its manifests.
+`content_id`. The simulation content ID includes the observations published
+by the final close of its clock and their actual release times. At an earlier
+signal close, a reader still sees only the facts available by that close.
+Verify an output before extracting/concatenating its manifests.
 `feature_artifact` verifies its parent; the aligner checks delivered feature,
 truth and reference frames, and model admission verifies completed samples.
 For a legitimate subset, call `verify_simulation_frame(frame)` from
-`hedging.simulation.contracts` **before** selecting rows/columns; the returned
+`hedging.simulation.api.contracts` **before** selecting rows/columns; the returned
 view retains provenance without incorrectly inheriting the full frame's seal.
 Raw, explicitly supplied frames remain producer-owned inputs; their provenance
 strings alone do not authenticate values. Revised deliveries are constructed

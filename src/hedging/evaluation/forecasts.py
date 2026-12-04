@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from hedging.domain import MECHANISMS
+from hedging.domain.mechanisms import mechanism_prior
 from .coverage import _keys, _numbers, _paired, reconcile
 
 __all__ = ["evaluate_beta_forecasts", "ForecastEvaluation"]
@@ -39,15 +40,11 @@ def evaluate_beta_forecasts(
     """
     if role not in {"tuning", "final_evaluation"} or not expected.split.eq(role).all():
         raise ValueError("Specify a single held-out simulation comparison role")
-    prior = pd.Series(target_prior, dtype=float)
-    if (
-        not prior.index.is_unique
-        or set(prior.index) != set(MECHANISMS)
-        or not np.isfinite(prior).all()
-        or (prior < 0).any()
-        or not np.isclose(prior.sum(), 1, rtol=1e-10, atol=0)
-    ):
-        raise ValueError("Specify a supported four-class target probability vector")
+    if isinstance(target_prior, pd.Series):
+        if not target_prior.index.is_unique:
+            raise ValueError("A target prior needs unique mechanism names")
+        target_prior = target_prior.to_dict()
+    prior = mechanism_prior(target_prior)
     keys = ["source_id", "clock_id", "series_id", "signal_session", "horizon"]
     truth = expected.copy()
     _keys(truth, keys, "Expected forecast scores")
@@ -74,7 +71,7 @@ def evaluate_beta_forecasts(
     if (
         truth.base_weight.isna().any()
         or (truth.base_weight < 0).any()
-        or not truth.true_beta.notna().equals(truth.truth_status.eq("available"))
+        or not truth.true_beta.notna().eq(truth.truth_status.eq("available")).all()
     ):
         raise ValueError("Truth availability or base weights are invalid")
     horizons = truth[["signal_session", "horizon"]].drop_duplicates()
@@ -142,11 +139,13 @@ def evaluate_beta_forecasts(
             actual.eq(target).fillna(False) | (actual.isna() & target.isna())
         ).all():
             raise ValueError("Forecast and truth name different target dates")
-        checked = _numbers(
-            frame.loc[frame.status.eq("available"), keys + ["beta_level"]].copy(),
-            ["beta_level"],
-            allow_missing=False,
-        )
+        _numbers(delivered, ["beta_level"], allow_missing=True)
+        available = delivered.status.eq("available")
+        if not delivered.beta_level.notna().eq(available).all():
+            raise ValueError(
+                "Forecast beta_level must be present exactly on available rows"
+            )
+        checked = delivered.loc[available, keys + ["beta_level"]]
         rows = common.merge(checked, on=keys, validate="one_to_one")
         rows["error"] = rows.beta_level - rows.true_beta
         rows["squared_error"] = rows.error.pow(2)

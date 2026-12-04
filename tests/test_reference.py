@@ -1,6 +1,6 @@
 """Mathematical and causal contracts of the per-close reference and features."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 import pandas as pd
@@ -8,13 +8,9 @@ from pandas.testing import assert_frame_equal
 import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import (
-    FEATURE_COLUMNS,
-    FeatureSettings,
-    ReferenceSettings,
-    build_features,
-    estimate_reference,
-)
+from hedging.features import FEATURE_COLUMNS
+from hedging.features.methods.causal import FeatureSettings, build_features
+from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 
 
 INCLUDE = PairSelection(
@@ -206,7 +202,11 @@ def test_lag_features_use_adjacent_past_sessions_and_exclude_truth():
     # An unrelated artifact column accidentally attached to the reference cannot
     # expand the operational feature schema or change a value.
     extra = replace(ref, rows=ref.rows.assign(true_beta=1e5, mechanism="B"))
-    assert_frame_equal(z, build_features(extra, FEATURES))
+    extra.rows.attrs["diagnostic"] = "B"
+    published = build_features(extra, FEATURES)
+    assert_frame_equal(z, published)
+    assert "diagnostic" not in published.attrs
+    assert extra.rows.attrs["diagnostic"] == "B"
 
 
 def test_restored_reference_rows_cannot_change_lags_or_compress_a_session():
@@ -215,3 +215,126 @@ def test_restored_reference_rows_cannot_change_lags_or_compress_a_session():
     assert_frame_equal(build_features(ref, FEATURES), build_features(reverse, FEATURES))
     with pytest.raises(ValueError, match="each expected session"):
         build_features(replace(ref, rows=ref.rows.drop(index=1)), FEATURES)
+
+
+@pytest.mark.parametrize("half_life, minimum", [(1, 2), (63, 60), (126, 20)])
+def test_cumulative_minimum_sets_publication_onset_and_prior_shift(half_life, minimum):
+    i = np.arange(minimum + 3)
+    x = 0.01 * np.sin(i + 0.1)
+    y = 1.4 * x + 0.003 * np.cos(0.7 * i)
+    settings = ReferenceSettings(
+        half_life=half_life, min_observations=minimum, shrinkage=0.1
+    )
+    result = fit(observations(x, y), settings=settings)
+    rows = result.rows
+    assert rows.after_status.iloc[: minimum - 1].eq("insufficient_history").all()
+    assert rows.after_status.iloc[minimum - 1 :].eq("ready").all()
+    assert rows.prior_status.iloc[:minimum].eq("insufficient_history").all()
+    assert rows.prior_status.iloc[minimum:].eq("ready").all()
+    assert result.specification.method_id == "ew-intercept-shrinkage/v1"
+    assert result.specification.parameters == asdict(settings)
+
+
+def test_ready_estimate_is_carried_across_a_gap_into_the_next_residual():
+    market = np.array([0.01, -0.02, 0.03, 0.04, -0.01, 0.02, -0.03])
+    stock = np.array([0.025, -0.03, 0.055, np.nan, np.nan, np.nan, 0.06])
+    rows = fit(observations(market, stock)).rows
+    before_gap = rows.iloc[2]
+    gap = rows.iloc[3:6]
+    assert gap.after_status.eq("ready").all()
+    assert gap.update_count.eq(3).all()
+    assert gap.beta_after.eq(before_gap.beta_after).all()
+    assert gap.residual_status.eq("unavailable_pair").all()
+    resumed = rows.iloc[6]
+    assert resumed.prior_status == "ready"
+    assert resumed.residual == pytest.approx(
+        stock[6] - before_gap.alpha_after - before_gap.beta_after * market[6]
+    )
+
+
+def test_excluded_update_and_missing_pair_carry_the_same_fit():
+    i = np.arange(12)
+    x = 0.01 * np.sin(i + 0.1)
+    y = 1.4 * x + 0.003 * np.cos(0.7 * i)
+    flags = [False] * 6 + [None] * 4 + [False] * 2
+    update = replace(INCLUDE, stock_unknown=False)
+    excluded = fit(observations(x, y, exits=flags), update=update)
+    missing_y = y.copy()
+    missing_y[6:10] = np.nan
+    missing = fit(observations(x, missing_y), update=update)
+    fields = [
+        "alpha_before",
+        "beta_before",
+        "scale_before",
+        "beta_se_before",
+        "alpha_after",
+        "beta_after",
+        "scale_after",
+        "prior_status",
+        "after_status",
+        "update_count",
+        "update_applied",
+    ]
+    assert_frame_equal(excluded.rows[fields], missing.rows[fields])
+    assert excluded.rows.loc[6, "residual_status"] == "measured"
+    assert missing.rows.loc[6, "residual_status"] == "unavailable_pair"
+    assert excluded.rows.loc[6:9, "update_status"].eq("excluded_by_rule").all()
+
+
+def test_fast_and_slow_features_weight_calendar_time_after_cumulative_warmup():
+    i = np.arange(30)
+    x = 0.01 * np.sin(i + 0.1)
+    y = 1.4 * x + 0.003 * np.cos(0.7 * i)
+    used = (i < 12) | (i >= 17)
+    y[~used] = np.nan
+    result = fit(observations(x, y), settings=replace(FIT, half_life=63))
+    feature = replace(FEATURES, min_periods=3, fast_half_life=1, slow_half_life=6)
+    values = build_features(result, feature).fast_minus_slow_beta
+    expected = [np.nan]
+    for t in i[:-1]:
+        admitted = np.flatnonzero(used[: t + 1])
+        slopes = []
+        for half_life in (1, 6):
+            weights = 2 ** (-(t - admitted) / half_life)
+            if len(admitted) >= feature.min_periods:
+                slopes.append(batch_fit(x[admitted], y[admitted], weights, 0.1)[1])
+            else:
+                slopes.append(np.nan)
+        expected.append(slopes[0] - slopes[1])
+    np.testing.assert_allclose(values, expected, atol=1e-12, equal_nan=True)
+
+
+def test_independent_reference_restricts_access_and_retains_partial_diagnostics():
+    from hedging.reference import ReferenceResult, ReferenceSpecification
+
+    history = observations([0.1] * 6, [0.2] * 6, releases=[1, 2, 5, 4, 5, 6])
+    rows = pd.DataFrame(
+        {"series_id": ["s", "s"], "session": [4, 2], "diagnostic": [None, 7]}
+    )
+    ref = ReferenceResult(
+        rows,
+        history,
+        2,
+        4,
+        ReferenceSpecification("independent/v1", {}),
+        INCLUDE,
+        INCLUDE,
+        next_session=5,
+    )
+    assert_frame_equal(ref.rows, rows)
+    assert ref.source_history.calendar.sessions.to_list() == [2, 3, 4]
+    assert ref.next_session == 5
+    visible = ref.source_history.at_close(4).set_index("session")
+    assert visible.at[3, "stock_status"] == "absent"
+    for outside in (1, 5):
+        with pytest.raises(ValueError, match="Outside"):
+            ref.source_history.at_close(outside)
+    for invalid in (
+        rows.assign(session=[5, 2]),
+        rows.assign(series_id=["another", "s"]),
+        rows.assign(session=[2, 2]),
+    ):
+        with pytest.raises(ValueError, match="authorized"):
+            replace(ref, rows=invalid)
+    with pytest.raises(ValueError, match="next_session"):
+        replace(ref, source_history=history, next_session=6)

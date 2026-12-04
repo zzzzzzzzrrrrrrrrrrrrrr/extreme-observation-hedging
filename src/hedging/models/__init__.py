@@ -1,6 +1,6 @@
 """Shared model inputs and prediction artifacts, independent of fitted algorithms."""
 
-from .contracts import (
+from .api import (
     Experiment,
     ExpertLevels,
     Forecasts,

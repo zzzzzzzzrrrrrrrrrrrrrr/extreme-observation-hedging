@@ -23,6 +23,7 @@ __all__ = [
     "expected_event_keys",
     "score_revisions",
     "paired_event_losses",
+    "revision_loss_units",
     "EventEvaluation",
 ]
 
@@ -234,9 +235,11 @@ def score_revisions(
                 and not window[field].eq(getattr(event, field)).all()
             ):
                 raise ValueError(f"Realized outcomes have a different {field}")
-        if not window.status.map(
-            lambda value: isinstance(value, str) and bool(value.strip())
-        ).all():
+        if (
+            not window.status.astype(object)
+            .map(lambda value: isinstance(value, str) and bool(value.strip()))
+            .all()
+        ):
             raise ValueError("Every realized interval needs a documented status")
         unavailable = window.loc[~window.status.eq("available")]
         if not unavailable.empty:
@@ -280,6 +283,18 @@ class EventEvaluation:
     combined: pd.DataFrame
 
 
+def revision_loss_units(
+    paired: pd.DataFrame, measures, *, weighting: str
+) -> pd.DataFrame:
+    """Return one observation per paired event or event date for each method and horizon."""
+    keys = ["method", "scoring_horizon", "signal_session"]
+    if weighting == "equal_event":
+        return paired
+    if weighting == "equal_date":
+        return paired.groupby(keys, as_index=False)[list(measures)].mean()
+    raise ValueError("Choose equal_event or equal_date weighting")
+
+
 def paired_event_losses(
     expected, results, *, allowed_exclusions, weighting, horizon_weights=None
 ):
@@ -288,8 +303,6 @@ def paired_event_losses(
     An equal-event mean and an equal-date mean answer different questions.
     Loss differences are revised minus retained common-start squared loss.
     """
-    if weighting not in {"equal_event", "equal_date"}:
-        raise ValueError("Choose equal_event or equal_date weighting")
     coverage = reconcile(
         expected, results, keys=EVENT_KEY, allowed_exclusions=allowed_exclusions
     )
@@ -317,11 +330,7 @@ def paired_event_losses(
         )
     measures = ["hedged_mse", "hold_mse", "loss_difference"]
     hkey = ["method", "scoring_horizon"]
-    scores = paired
-    if weighting == "equal_date":
-        scores = paired.groupby(hkey + ["signal_session"], as_index=False)[
-            measures
-        ].mean()
+    scores = revision_loss_units(paired, measures, weighting=weighting)
     summary = scores.groupby(hkey)[measures].mean()
     summary["paired_events"] = paired.groupby(hkey).size()
     h_values = sorted(

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from hedging.domain import TradingCalendar
-from hedging.reference import FEATURE_COLUMNS
+from hedging.features import FEATURE_COLUMNS
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "model-handoff.json"

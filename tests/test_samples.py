@@ -8,7 +8,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from hedging.domain import TradingCalendar
-from hedging.reference import FEATURE_COLUMNS
+from hedging.features import FEATURE_COLUMNS
 from hedging.samples import (
     SamplePlan,
     assign_family_splits,
@@ -126,7 +126,8 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     y = y.loc[~(y.series_id.eq("p3") & y.session.gt(19))]
     x = x.loc[~(x.series_id.eq("p3") & x.session.gt(19))]
     plan = _plan(clock, short_p3=19)
-    t = _sample(x, y, clock, plan=plan).targets.set_index(["series_id", "session"])
+    batch = _sample(x, y, clock, plan=plan)
+    t = batch.targets.set_index(["series_id", "session"])
     assert t.loc[("p2", 14), ["target_status_2", "target_status_3"]].tolist() == [
         "missing_beta",
         "available",
@@ -136,6 +137,12 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     assert (row.target_session_2, row.target_session_3) == (21, 24)
     assert row.beta_available_2 and not row.beta_available_3 and row.class_available
     assert row.target_status_3 == "outside_target_window" and pd.isna(row.future_beta_3)
+    changed = batch.targets.copy()
+    changed.loc[
+        changed.target_status_3.eq("outside_target_window"), "target_status_3"
+    ] = "missing_beta"
+    with pytest.raises(ValueError, match="target status"):
+        _verify([replace(batch, targets=changed)], plan=plan, windows=(11, 19, 21))
     beyond = y.copy()
     beyond.loc[beyond.session.gt(21), "true_beta"] = np.inf
     assert_frame_equal(
@@ -157,6 +164,21 @@ def test_bounds_path_end_and_unknown_beta_have_distinct_eligibility():
     ).targets.iloc[0]
     assert tail.future_beta_2 == 8 and pd.isna(tail.target_session_3)
     assert tail.target_status_3 == "outside_clock" and tail.class_available
+
+
+def test_all_missing_beta_targets_preserve_numeric_missingness():
+    x, truth, clock = _paths()
+    targets = _sample(x, truth.assign(true_beta=np.nan), clock).targets
+    for horizon in (2, 3):
+        assert targets[f"future_beta_{horizon}"].isna().all()
+        assert not targets[f"beta_available_{horizon}"].any()
+        assert (
+            targets.loc[targets.session.eq(11), f"target_status_{horizon}"]
+            .eq("missing_beta")
+            .all()
+        )
+    with pytest.raises(ValueError):
+        _sample(x, truth.assign(true_beta=pd.NaT), clock)
 
 
 def test_split_protocol_allocates_each_family_once_independent_of_arrival_order():
@@ -224,10 +246,15 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
         y,
         clock,
         reference=x,
-        feature_columns=("beta_before", "prior_momentum"),
+        feature_columns=("prior_momentum", "beta_before"),
         **args,
     )
-    assert list(got.features) == list(x)
+    assert list(got.features) == [
+        "series_id",
+        "session",
+        "prior_momentum",
+        "beta_before",
+    ]
     assert (
         got.targets.query("series_id == 'p1' and session == 11").future_beta_2.item()
         == 4.0
@@ -241,7 +268,7 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
             feature_columns=("beta_before", "prior_momentum", "shock_start"),
             **args,
         )
-    for key in ("dgp_id", "dgp_version", "innovation_group_id"):
+    for key in ("dgp_id", "dgp_version", "innovation_group_id", "signal_session"):
         with pytest.raises(ValueError, match="metadata"):
             build_samples(
                 x.assign(**{key: "leak"}),
@@ -251,6 +278,23 @@ def test_alternative_observable_schema_does_not_change_alignment_or_admit_truth(
                 feature_columns=("beta_before", "prior_momentum", key),
                 **args,
             )
+
+
+@pytest.mark.parametrize("unordered", [set, frozenset])
+def test_sample_entry_rejects_unordered_feature_columns(unordered):
+    x, y, clock = _paths()
+    with pytest.raises(ValueError, match="ordered"):
+        build_samples(
+            x,
+            y,
+            clock,
+            reference=x,
+            feature_columns=unordered(FEATURE_COLUMNS),
+            plan=_plan(clock),
+            first_signal=11,
+            last_signal=14,
+            last_target=21,
+        )
 
 
 def _verify(batches, *, plan, windows, path_ids=None):

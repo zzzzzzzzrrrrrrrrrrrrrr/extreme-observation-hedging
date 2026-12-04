@@ -1,22 +1,21 @@
 """Analytic optima and eligibility counterexamples for the M3 baselines."""
 
 from dataclasses import dataclass, replace
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from hedging.domain import MECHANISMS
-from hedging.models.contracts import Experiment, Signals
-from hedging.models.classifier import fit_classifier
-from hedging.models.classifiers import GaussianNaiveBayes, LogisticClassifier
-from hedging.models.regressors import RidgeRegressor
-from hedging.models.direct import fit_direct
-from hedging.models.experts import fit_experts
+from hedging.models.api import Experiment, Signals
+from hedging.models.methods.state import fit_classifier
+from hedging.models.methods.state import GaussianNaiveBayes, LogisticClassifier
+from hedging.models.methods.regressors.ridge import RidgeRegressor
+from hedging.models.methods.direct_beta import fit_direct
+from hedging.models.methods.conditional_beta import fit_experts
 from hedging.models.training import prepare_population
 from hedging.domain import TradingCalendar
-from hedging.reference import FEATURE_COLUMNS
+from hedging.features import FEATURE_COLUMNS
 from hedging.samples import SamplePlan, build_samples
 
 
@@ -367,8 +366,9 @@ def test_missing_signals_keep_the_economic_keys_and_both_horizons():
 
 
 def test_fitting_rejects_held_out_roles_before_reading_labels():
+    population = _training()
     for role in ("tuning", "probability_calibration", "final_evaluation"):
-        blocked = SimpleNamespace(role=role)
+        blocked = replace(population, role=role, targets=None)
         for fit, algorithm in (
             (fit_classifier, LogisticClassifier(1)),
             (fit_experts, RidgeRegressor(1)),

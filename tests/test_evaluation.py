@@ -6,14 +6,17 @@ import pytest
 
 from hedging.domain import TradingCalendar
 from hedging.evaluation import (
+    aggregate_account_risk,
     calendar_block_interval,
     evaluate_beta_forecasts,
     evaluate_replays,
     expected_event_keys,
     expected_sessions,
     family_interval,
+    hedge_effectiveness,
     paired_event_losses,
     reconcile,
+    revision_loss_units,
     score_revisions,
     select_events,
 )
@@ -108,6 +111,7 @@ def event_fixture():
 
 def test_revision_scores_hand_losses_per_horizon_and_retains_common_hold(event_fixture):
     clock, events, target, outcomes = event_fixture
+    outcomes = outcomes.astype({"status": "category"})
     args = dict(
         calendar=clock, horizons=(1, 5), split_end=50, window_admission="by_horizon"
     )
@@ -127,6 +131,22 @@ def test_revision_scores_hand_losses_per_horizon_and_retains_common_hold(event_f
     assert evaluated.combined.set_index("method").loc[
         "revise", "loss_difference"
     ] == pytest.approx(-(0.0004 + 3 * 0.00058) / 4)
+
+    # Two events share one date. Equal-date weighting gives both dates one vote.
+    paired = pd.DataFrame(
+        dict(
+            method="revise",
+            scoring_horizon=1,
+            signal_session=[11, 11, 15],
+            loss=[1, 9, 11],
+        )
+    )
+    assert (
+        revision_loss_units(paired, ["loss"], weighting="equal_event").loss.mean() == 7
+    )
+    assert (
+        revision_loss_units(paired, ["loss"], weighting="equal_date").loss.mean() == 8
+    )
 
     with pytest.raises(ValueError, match="one nonnegative weight"):
         paired_event_losses(
@@ -260,7 +280,45 @@ def test_date_first_risk_and_account_cash_have_separate_coverage():
     assert summary.gross_mse == pytest.approx(0.055)
     assert summary.unhedged_mse == pytest.approx(0.13)
     assert summary.hedge_effectiveness == pytest.approx(1 - 0.055 / 0.13)
+    assert (
+        hedge_effectiveness(pd.Series([0.055, 0.0]), pd.Series([0.0, np.nan]))
+        .isna()
+        .all()
+    )
     assert (summary.paired_dates, summary.paired_stock_sessions) == (2, 3)
+    # Deliver each stock separately, exactly as the empirical replay does.
+    per_stock = []
+    for sid, schedule in expected.groupby("series_id"):
+        book = evaluate_replays(
+            schedule,
+            {
+                name: frame.loc[frame.series_id.eq(sid)]
+                for name, frame in {"candidate": rows, "hedged": other}.items()
+            },
+            tail_probability=0.5,
+            allowed_exclusions={"no_opening_exposure", "missing_mark"},
+        )
+        per_stock.append(book.daily.assign(series_id=sid))
+    accounts = pd.concat(per_stock, ignore_index=True)
+    daily, risk = aggregate_account_risk(accounts)
+    pd.testing.assert_frame_equal(daily, res.daily)
+    pd.testing.assert_frame_equal(risk, res.summary.set_index("method")[risk.columns])
+    categories = accounts.method.astype("category").cat.add_categories(["unused"])
+    by_date, by_method = aggregate_account_risk(accounts.assign(method=categories))
+    assert set(by_date.method) == set(by_method.index) == set(accounts.method)
+    # The two squared losses determine the difference even for independently supplied rows.
+    single = (
+        accounts.loc[accounts.paired_stocks.eq(1)]
+        .iloc[:1]
+        .assign(gross_mse=1.0, unhedged_mse=4.0, loss_difference=3.0)
+    )
+    corrected_daily, corrected_risk = aggregate_account_risk(single)
+    assert corrected_daily.loss_difference.item() == -3.0
+    assert corrected_risk.loss_difference.item() == -3.0
+    assert corrected_risk.hedge_effectiveness.item() == 0.75
+    assert single.loss_difference.item() == 3.0
+    with pytest.raises(ValueError, match="paired stock-days"):
+        aggregate_account_risk(accounts.iloc[1:])
     assert (
         summary.transaction_cost,
         summary.transaction_cost_bps,
@@ -287,6 +345,27 @@ def test_date_first_risk_and_account_cash_have_separate_coverage():
     assert secondary.summary.gross_mse.item() == pytest.approx((0.01 + 0.09) / 2)
 
 
+@pytest.mark.parametrize(
+    ("gross", "unhedged", "difference"),
+    [(-1.0, 4.0, -5.0), (1.0, -4.0, 5.0), (np.inf, 4.0, np.inf)],
+    ids=["negative-hedged", "negative-unhedged", "nonfinite"],
+)
+def test_single_stock_risk_rejects_invalid_squared_losses(gross, unhedged, difference):
+    daily = pd.DataFrame(
+        {
+            "series_id": ["A"],
+            "session": [1],
+            "method": ["candidate"],
+            "paired_stocks": [1],
+            "gross_mse": [gross],
+            "unhedged_mse": [unhedged],
+            "loss_difference": [difference],
+        }
+    )
+    with pytest.raises(ValueError):
+        aggregate_account_risk(daily)
+
+
 def test_known_truth_comparison_remeasures_common_prior_for_each_horizon():
     clock = TradingCalendar([10, 11, 15, 20])
     expected = pd.DataFrame(
@@ -308,6 +387,7 @@ def test_known_truth_comparison_remeasures_common_prior_for_each_horizon():
             for h in (2, 3)
         ]
     )
+    expected = expected.astype({"truth_status": "string"})
     cols = [
         "source_id",
         "clock_id",
@@ -320,24 +400,56 @@ def test_known_truth_comparison_remeasures_common_prior_for_each_horizon():
         beta_level=expected.series_id.map({0: 3.0, 1: 5.0, 2: 4.0, 3: 2.0, 4: 2.0}),
         status="available",
     )
+    direct = direct.astype({"status": "category"})
     state = expected[cols].assign(beta_level=2.0, status="available")
     incomplete = (state.series_id == 1) & (state.horizon == 3)
     state.loc[incomplete, ["beta_level", "status"]] = [np.nan, "missing_expert"]
     args = dict(
         calendar=clock,
         role="tuning",
-        target_prior=dict.fromkeys("NOVB", 0.25),
+        target_prior=pd.Series(0.25, index=list("BVON")),
         allowed_exclusions={"missing_expert"},
     )
     results = evaluate_beta_forecasts(
         expected, {"direct": direct, "state": state}, **args
     )
+    with pytest.raises(ValueError):
+        evaluate_beta_forecasts(
+            expected,
+            {"state": state.assign(beta_level=state.beta_level.fillna(2.25))},
+            **args,
+        )
+    day = pd.Timestamp("2020-01-01")
+    with pytest.raises(ValueError, match="numeric beta_level"):
+        evaluate_beta_forecasts(
+            expected, {"direct": direct.assign(beta_level=day)}, **args
+        )
+    with pytest.raises(ValueError, match="numeric true_beta"):
+        evaluate_beta_forecasts(
+            expected.assign(true_beta=day), {"direct": direct}, **args
+        )
+    with pytest.raises(ValueError, match="Truth availability"):
+        evaluate_beta_forecasts(
+            expected.assign(true_beta=np.nan), {"direct": direct}, **args
+        )
     direct_mse = results.summary.query("method == 'direct'").set_index("horizon").mse
     assert direct_mse.to_dict() == pytest.approx({2: 2.25, 3: 1.25})
     assert results.summary.query("method == 'state'").mse.eq(0).all()
     assert results.paired.query("method == 'direct' and mechanism == 'N'").groupby(
         "horizon"
     ).comparison_prior.first().to_dict() == pytest.approx({2: 0.4, 3: 0.25})
+    with pytest.raises(ValueError, match="numeric masses"):
+        evaluate_beta_forecasts(
+            expected,
+            {"direct": direct},
+            **(args | {"target_prior": dict.fromkeys("NOVB", "0.25")}),
+        )
+    # The historical float64 sum falls just outside the 1e-10 boundary here.
+    boundary_prior = {"N": 0.05, "O": 0.2, "V": 0.2, "B": 0.5499999999}
+    with pytest.raises(ValueError, match="sum to one"):
+        evaluate_beta_forecasts(
+            expected, {"direct": direct}, **(args | {"target_prior": boundary_prior})
+        )
     with pytest.raises(ValueError, match="different target"):
         evaluate_beta_forecasts(
             expected, {"wrong": direct.assign(target_session=11)}, **args
@@ -347,7 +459,8 @@ def test_known_truth_comparison_remeasures_common_prior_for_each_horizon():
             expected,
             {
                 "broken": state.assign(
-                    status=state.status.mask(state.series_id == 4, "missing_expert")
+                    status=state.status.mask(state.series_id == 4, "missing_expert"),
+                    beta_level=state.beta_level.mask(state.series_id == 4),
                 )
             },
             **args,
@@ -528,6 +641,11 @@ def test_equal_extreme_base_weights_preserve_known_unit_forecast_loss():
         )
         assert scored.summary.mse.item() == pytest.approx(1)
         assert scored.paired.effective_weight.to_numpy() == pytest.approx([1 / 3] * 3)
+    mixed = pd.Series([3 + 4j, 2.0, 2.0], dtype=object)
+    with pytest.raises(ValueError):
+        evaluate_beta_forecasts(
+            expected, {"m": outputs["m"].assign(beta_level=mixed)}, **kwargs
+        )
     lost = expected.copy()
     lost.loc[0, ["true_beta", "truth_status"]] = [np.nan, "unclassified_gap"]
     with pytest.raises(ValueError, match="truth status"):

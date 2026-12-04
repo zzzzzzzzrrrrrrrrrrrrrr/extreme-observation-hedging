@@ -11,12 +11,8 @@ from pandas.testing import assert_frame_equal
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.real_data import prepare_ciz_observations
-from hedging.reference import (
-    FeatureSettings,
-    ReferenceSettings,
-    build_features,
-    estimate_reference,
-)
+from hedging.features.methods.causal import FeatureSettings, build_features
+from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 
 
 def test_real_and_simulated_observables_give_identical_states_and_features():

@@ -66,7 +66,9 @@ are available from `hedging.domain.MECHANISMS` without importing simulation.
 The common forecast identifies `source_id`, `clock_id`, `series_id`,
 `method_id`, `signal_session`, `horizon`, `target_session`, `status` and
 `beta_level`. The horizon counts exchange sessions from the signal close.
-An available beta level is finite, dimensionless and unclipped. Carry an
+Use `hedging.models.api.forecast_grid` to project the verified signal delivery onto that clock.
+An available beta level is finite, dimensionless and unclipped. Prediction
+and evaluation reject date or duration values in beta fields. Carry an
 explicit reason and a missing value when a forecast is unavailable. Record
 unavailable expected keys for coverage. Conflicting source versions, duplicate
 keys or an incompatible probability stage invalidate the join. A missing
@@ -76,9 +78,11 @@ components. Any fallback needs its own prespecified method and provenance.
 ### Prior metadata
 
 Publish the classifier's measured `training_prior` and the calibrator's
-`calibration_effective_prior` as separate named class vectors. Retain the
-admitted sample and weighting protocol for each. Verify class support and
-matching effective priors before accepting the first-stage fit. The adjusted
+`calibration_effective_prior` as separate named class vectors. Models and
+forecast evaluation require one numeric mass per named state, finite and
+nonnegative, summing to one. Retain the admitted sample and weighting protocol
+for each. Verify class support and matching effective priors before accepting
+the first-stage fit. The adjusted
 record identifies the target vector and the calibrated artifact whose actual
 source vector supplied the denominator. Reject a target with unsupported
 positive mass. Return an unavailable probability when the normalizing mass
@@ -132,12 +136,13 @@ Run the Python blocks in the [reference and simulation guide](reference-simulati
 ```python
 from hedging.models import Experiment, Signals
 from hedging.models.training import prepare_population
-from hedging.models.classifier import fit_classifier
-from hedging.models.experts import fit_experts
-from hedging.models.direct import fit_direct
-from hedging.models.classifiers import LogisticClassifier, GaussianNaiveBayes
-from hedging.models.regressors import RidgeRegressor
-from hedging.models.probabilities import fit_temperature, adjust_prior
+from hedging.models.methods.state import fit_classifier
+from hedging.models.methods.conditional_beta import fit_experts
+from hedging.models.methods.direct_beta import fit_direct
+from hedging.models.methods.state import LogisticClassifier, GaussianNaiveBayes
+from hedging.models.methods.regressors.ridge import RidgeRegressor
+from hedging.models.methods.calibration import fit_temperature
+from hedging.models.prior_adjustment import adjust_prior
 from hedging.models.combination import combine_forecasts
 
 experiment = Experiment("toy-M3", plan.plan_id, family.dgp_id, family.dgp_version,
@@ -170,6 +175,7 @@ direct = fit_direct(training, algorithm=RidgeRegressor(0.2), model_id="toy-direc
                     target_prior_id="toy-prior", **inputs)
 calibrator = fit_temperature(calibration,
                              [classifier.predict(s) for s in calibration.signals()],
+                             training=training, training_rows=classifier.admitted, plan=plan,
                              calibrator_id="toy-temperature", temperature_bounds=(0.25, 4.0),
                              alignment="class_reweight")
 
@@ -183,13 +189,13 @@ direct_forecast = direct.predict(signals)
 print(mixture.rows[["signal_session", "horizon", "target_session", "status", "beta_level"]].tail())
 ```
 
-The same fit/predict calls accept alternative algorithms through construction bindings. Classifiers implement `ClassifierAlgorithm.fit` and return named `ClassifierPredictor.predict` probabilities; regressors implement the corresponding numeric interfaces in `hedging.models.contracts`. Experts accept one algorithm or an exact `(horizon, mechanism)` mapping; direct models accept one algorithm or an exact horizon mapping. Each head fits independently.
+The same fit/predict calls accept alternative algorithms through construction bindings. Classifiers implement `ClassifierAlgorithm.fit` and return named `ClassifierPredictor.predict` probabilities; regressors implement the numeric interfaces in `hedging.models.methods.regressors`. Experts accept one algorithm or an exact `(horizon, mechanism)` mapping; direct models accept one algorithm or an exact horizon mapping. Each head fits independently.
 
 `Signals.rows` may additionally carry `beta_before` as an observable reference anchor even when it is excluded from `feature_columns`. `reference_beta` exposes that anchor explicitly; correction heads and revision targets require it. Classifiers and direct level predictors do not.
 
 The fitters accept the explicitly declared common feature delivery and select a prespecified list of observable predictors. Use the same declared information set for primary comparisons. Logistic and Ridge standardize their positively weighted training rows and retain an unpenalized intercept. Gaussian NB owns its unscaled weighted moments. No common lifecycle requires a particular preprocessing pipeline. Logistic minimizes weighted mean multinomial log loss with an L2 slope penalty. Each ridge head minimizes weighted mean squared error plus its specified slope penalty. A common rescaling of weights preserves the fitted values. Assign a new model ID when changing the algorithm, its settings, predictors or transformation, and refit the classifier's probability calibrator when switching classifiers.
 
-Predictors must be complete on an admitted row. B also requires the prior reference beta to construct its correction and publish its level. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
+The supplied fitters require complete predictors on each admitted row. The supplied conditional-beta method uses the prior reference beta to reconstruct levels from fitted corrections. An independent B method can publish conditional levels directly. A direct head fitted to levels only needs this reference when it is one of its predictors. Each head retains its eligible keys, actual base/effective weights and horizon. Direct heads measure their base priors separately after horizon and predictor admission, then reweight to the named target. For paired comparisons, take common available keys by task, measure their comparison-role prior and apply the same target-to-base weights to both methods. A single class prior for all horizons would change that comparison.
 
 `FEATURE_COLUMNS` supplies the reference example's default schema. To add or
 replace causal features, supply the same ordered `feature_columns` tuple to
@@ -201,7 +207,27 @@ remain active. Model-specific fitted transformations stay inside their owner.
 The synthetic notebook demonstrates a new lagged-market feature and a separately
 fitted Gaussian naive Bayes classifier through these public contracts.
 
-The model package accepts M2 batches from any DGP satisfying its public contract. `prepare_population` verifies planned path coverage, role, feature version and target clocks. It accepts a scalar base weight or a Series keyed by `(series_id, session)`. Its fingerprint binds features, targets, the input grid, weights and experiment. Each model records its own row eligibility within that population. Fitting checks this fingerprint again. Calibration retains per-window base and normalized effective weights, its measured priors, bounds, fitted temperature and identities. Choose `alignment="verify"` for a population already matching the classifier prior, or `"class_reweight"` for explicit within-class-preserving alignment. The first-stage classifier and calibrator need all four classes. The probability adjustment uses the measured calibrated source. An unsupported target or a zero normalizer has the behavior specified above.
+Pass both verified populations and the frozen plan to first-stage admission.
+`fit_temperature` checks `training_rows=classifier.admitted` against training
+windows and checks its own calibration weights before fitting. An independent
+method can call the same operation using its own per-window evidence:
+
+```python
+training.verify_first_stage_admission(
+    calibration, plan=plan, training_rows=classifier.admitted,
+    calibration_rows=calibrator.admitted, probabilities=calibrated,
+)
+```
+
+Each audit table supplies `series_id`, `session`, `generation_id`, `clock_id`,
+`family_id`, `mechanism`, `base_weight` and the actual `effective_weight` used
+in the loss. The population supplies the default training weights. If a method
+uses different loss weights, pass the prespecified `training_loss_weights`
+series, keyed on the full training population, alongside its actual fit evidence. Admission checks row identity, class support, per-window weights,
+disjoint families and innovation groups, and the measured effective priors.
+Calibration can align using class-only reweighting on its admitted rows.
+Independent producers can use the prediction records and combination arithmetic
+directly; formal first-stage experiments also perform the fit acceptance above.
 
 A simulated signal carries its producer stamps. A different evaluation DGP requires an explicit `Signals(..., transfer_id=...)` linked to a separately specified transfer study. Real inputs carry their observation version, feature specification and market clock. Model matrices admit the named observable columns alone. Fitted rows, probability rows and expert rows retain missing statuses for the expected economic keys. `Forecasts.rows` exposes the same nine delivery fields for the direct and combined methods. `Forecasts.provenance` identifies the components and population that produced the forecast.
 
@@ -216,10 +242,18 @@ published artifact are rejected, including edits to nested forecast provenance.
 `hedging.strategy.hedge_instructions(forecasts, strategy_id=..., hedge_id=..., band=..., limits=...)` publishes an instruction for the next session from the two-session forecast. `revision_targets(forecasts, limits=...)` computes A's common-start target using the preceding signal's three-session forecast for the same date. Event selection, fills, actual positions and performance belong to the experiment and replay stages.
 
 
+For trusted empirical calibration and fitted-model pickles saved before this
+package layout, use `hedging.legacy_pickle.load_research_pickle(stream)` after
+checking the file against its recorded hash. This opt-in reader resolves the
+archived class paths. Keep the original files and manifests. Reproduce historical
+checkpoints with their recorded source revision and executed notebook. Stored
+prediction and Gaussian-family content seals can include serialized class paths;
+verify those deliveries under their original version before reissuing them.
+
 ### Hand off a reference or fitted forecast to replay
 
 A fitted forecast keeps its experiment and verified training population. For the
-historical reference, `hedging.models.reference.reference_forecasts` accepts a
+historical reference, `hedging.models.methods.reference_forecast.reference_forecasts` accepts a
 `ReferenceResult`, a separately supplied forecast calendar, a version of the
 source observations, a reference specification and method ID. It carries the
 signal-close updated beta over both horizons. Supply `signal_keys` for a
@@ -229,11 +263,20 @@ beta for prediction. Its forecast retains the reference rule and has no fitting
 experiment or training population. Both producers publish the same economic
 keys, level, status and clock.
 
+If the notebook already has dated pre- and post-update levels, pass its
+`ReferenceInputs` to `hedging.models.methods.reference_forecast.carry_forward_levels`
+with the method ID and any recorded provenance. Both entry points use the same
+carry-forward and availability rules.
+
 Pass either result directly to `hedging.strategy.hedge_instructions` or
-`revision_targets`. The fitted baselines now have independent modules
-`models.classifier`, `models.experts` and `models.direct` under `hedging`.
+`revision_targets`. Import the supplied fitters from
+`hedging.models.methods.state`, `hedging.models.methods.conditional_beta` and
+`hedging.models.methods.direct_beta`, respectively, for the classifier,
+conditional beta and direct beta fits.
 A new owner can publish `Probabilities`, `ExpertLevels` or `Forecasts` through their stable
-contracts without importing another fitter. For held-out simulations,
+contracts without importing another fitter. A status is a nonempty text label
+whose value determines availability regardless of its pandas storage type.
+For held-out simulations,
 `TrainingPopulation.evaluation_targets(plan)` exports independently verified
 target rows for evaluation. Operational prediction continues to accept only
 observables. See the [synthetic notebook](../notebooks/synthetic-replay.ipynb).

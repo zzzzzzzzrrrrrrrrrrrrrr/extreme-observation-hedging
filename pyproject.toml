@@ -74,14 +74,16 @@ pythonVersion = "3.12"
 extraPaths = ["src"]
 include = [
     "src/hedging/domain",
-    "src/hedging/simulation/contracts.py",
+    "src/hedging/reference/api.py",
+    "src/hedging/features/api.py",
+    "src/hedging/simulation/api",
     "src/hedging/models",
     "src/hedging/strategy",
 ]
 # Incremental scope: numerical fitting internals and heterogeneous ledger records
 # remain protected by runtime contracts and behavioral tests.
 exclude = [
-    "src/hedging/models/_fitting.py",
+    "src/hedging/models/methods/_fitting.py",
     "src/hedging/models/training.py",
     "src/hedging/strategy/ledger.py",
 ]
@@ -126,15 +128,15 @@ forbidden_modules = ["sqlalchemy", "psycopg2", "wrds", "lseg", "databento"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Acquisition is an explicit entry point"
+name = "Acquisition and historical artifact loading are explicit entry points"
 type = "protected"
-protected_modules = ["hedging.real_data.wrds_cohort"]
+protected_modules = ["hedging.real_data.wrds_cohort", "hedging.legacy_pickle"]
 allowed_importers = []
 
 [[tool.importlinter.contracts]]
 name = "Shared dependency direction"
 type = "layers"
-layers = ["hedging.strategy", "hedging.models", "hedging.samples", "hedging.simulation", "hedging.reference", "hedging.domain"]
+layers = ["hedging.strategy", "hedging.models", "hedging.samples", "hedging.simulation", "hedging.features", "hedging.reference", "hedging.domain"]
 
 [[tool.importlinter.contracts]]
 name = "Domain and path helpers are foundations"
@@ -146,12 +148,12 @@ forbidden_modules = ["hedging.*"]
 name = "Real data preparation does not run research"
 type = "forbidden"
 source_modules = ["hedging.real_data"]
-forbidden_modules = ["hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "hedging.evaluation"]
+forbidden_modules = ["hedging.features", "hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "hedging.evaluation"]
 
 [[tool.importlinter.contracts]]
 name = "Computations do not acquire data or import evaluation"
 type = "forbidden"
-source_modules = ["hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy"]
+source_modules = ["hedging.features", "hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy"]
 forbidden_modules = ["hedging.real_data", "hedging.evaluation", "finance_data_access"]
 
 [[tool.importlinter.contracts]]
@@ -167,29 +169,81 @@ protected_modules = ["hedging.samples"]
 allowed_importers = ["hedging.models.training"]
 
 [[tool.importlinter.contracts]]
-name = "Fitted inference has no runtime training dependency"
+name = "Training admission belongs to assembly; fitted methods refer to its type only"
 type = "protected"
 protected_modules = ["hedging.models.training"]
-allowed_importers = []
-ignore_imports = ["hedging.models.** -> hedging.models.training"]
+# The AST check permits only TrainingPopulation in a TYPE_CHECKING block.
+allowed_importers = ["hedging.models.methods"]
 
 [[tool.importlinter.contracts]]
-name = "Model owners are independent except shared records and fitting helpers"
-type = "independence"
-modules = ["hedging.models.*"]
-ignore_imports = ["hedging.models -> hedging.models.contracts", "hedging.models.** -> hedging.models.contracts", "hedging.models.** -> hedging.models._fitting", "hedging.models.** -> hedging.models.training"]
-
-[[tool.importlinter.contracts]]
-name = "DGP owners are independent except the delivery contract"
-type = "independence"
-modules = ["hedging.simulation.*"]
-ignore_imports = ["hedging.simulation -> hedging.simulation.contracts", "hedging.simulation -> hedging.simulation.monte_carlo", "hedging.simulation.** -> hedging.simulation.contracts", "hedging.simulation.** -> hedging.simulation.calibration", "hedging.simulation.** -> hedging.simulation.mechanisms", "hedging.simulation.** -> hedging.simulation.innovations"]
-
-[[tool.importlinter.contracts]]
-name = "Probability operations do not depend on fitted algorithms"
+name = "Public APIs and downstream operations are independent of concrete methods"
 type = "forbidden"
-source_modules = ["hedging.models.probabilities", "hedging.models.combination"]
-forbidden_modules = ["hedging.models._fitting"]
+# Check facades as exact modules so their method subpackages remain free to run.
+as_packages = false
+source_modules = [
+    "hedging", "hedging.reference", "hedging.reference.api", "hedging.features", "hedging.features.api",
+    "hedging.simulation", "hedging.simulation.api", "hedging.simulation.api.**",
+    "hedging.models", "hedging.models.api", "hedging.models.api.**", "hedging.models.prior_adjustment",
+    "hedging.models.combination", "hedging.models.training", "hedging.samples",
+    "hedging.strategy", "hedging.strategy.**", "hedging.evaluation", "hedging.evaluation.**",
+]
+forbidden_modules = ["hedging.*.methods", "hedging.*.methods.**", "sklearn"]
+
+[[tool.importlinter.contracts]]
+name = "Training, prior adjustment, combination and fitted lifecycles are independent"
+type = "independence"
+modules = ["hedging.models.training", "hedging.models.prior_adjustment", "hedging.models.combination", "hedging.models.methods"]
+# Each such edge is separately required to be a type-only TrainingPopulation import.
+ignore_imports = ["hedging.models.methods.** -> hedging.models.training"]
+
+[[tool.importlinter.contracts]]
+name = "Model method groups are independent"
+type = "independence"
+modules = ["hedging.models.methods.*"]
+# Shared numerical helpers and signatures are independently forbidden from selecting candidates.
+ignore_imports = [
+    "hedging.models.methods.** -> hedging.models.methods._fitting",
+    "hedging.models.methods.** -> hedging.models.methods.regressors.protocols",
+]
+
+[[tool.importlinter.contracts]]
+name = "Model methods do not depend on peer implementations"
+type = "independence"
+modules = [
+    "hedging.models.methods.state.*", "hedging.models.methods.regressors.*",
+    "hedging.models.methods.conditional_beta.*", "hedging.models.methods.direct_beta.*",
+    "hedging.models.methods.calibration.*", "hedging.models.methods.reference_forecast.*",
+]
+ignore_imports = [
+    "hedging.models.methods.** -> hedging.models.methods.state.protocols",
+    "hedging.models.methods.** -> hedging.models.methods.regressors.protocols",
+]
+
+[[tool.importlinter.contracts]]
+name = "Shared fitting helpers and algorithm protocols do not select methods"
+type = "forbidden"
+source_modules = ["hedging.models.methods._fitting", "hedging.models.methods.*.protocols"]
+forbidden_modules = ["hedging.models.methods.*.*"]
+
+[[tool.importlinter.contracts]]
+name = "Reference and feature candidates share only their EW numerical helper"
+type = "independence"
+modules = ["hedging.reference.methods.*", "hedging.features.methods.*"]
+ignore_imports = [
+    "hedging.reference.methods.ew -> hedging.reference.methods.ew_math",
+    "hedging.features.methods.causal -> hedging.reference.methods.ew_math",
+]
+
+[[tool.importlinter.contracts]]
+name = "EW numerical helpers do not select an estimator"
+type = "forbidden"
+source_modules = ["hedging.reference.methods.ew_math"]
+forbidden_modules = ["hedging.reference.methods.*", "hedging.features.methods"]
+
+[[tool.importlinter.contracts]]
+name = "Simulation generators are independent"
+type = "independence"
+modules = ["hedging.simulation.methods.*"]
 
 [[tool.importlinter.contracts]]
 name = "Execution and Ledger share records but not state ownership"
@@ -200,66 +254,39 @@ layers = ["hedging.strategy.decision | hedging.strategy.replay", "hedging.strate
 name = "Decisions do not depend on account state, fitted algorithms or estimators"
 type = "forbidden"
 source_modules = ["hedging.strategy.decision"]
-forbidden_modules = ["hedging.strategy.*", "hedging.models.*", "hedging.reference"]
-ignore_imports = ["hedging.strategy.decision -> hedging.models.contracts", "hedging.models -> hedging.models.contracts"]
-unmatched_ignore_imports_alerting = "none"
+forbidden_modules = ["hedging.strategy.*", "hedging.models.methods", "hedging.models.training", "hedging.models.combination", "hedging.models.prior_adjustment", "hedging.reference"]
 
 [[tool.importlinter.contracts]]
 name = "Replay and accounts do not depend on predictive research"
 type = "forbidden"
 source_modules = ["hedging.strategy.accounting", "hedging.strategy.execution", "hedging.strategy.ledger", "hedging.strategy.replay"]
-forbidden_modules = ["hedging.models", "hedging.reference", "hedging.samples", "hedging.simulation"]
+forbidden_modules = ["hedging.models", "hedging.features", "hedging.reference", "hedging.samples", "hedging.simulation"]
 
 [[tool.importlinter.contracts]]
 name = "Evaluation consumes results without running producers"
 type = "forbidden"
 source_modules = ["hedging.evaluation"]
-forbidden_modules = ["hedging.real_data", "hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "finance_data_access"]
+forbidden_modules = ["hedging.real_data", "hedging.features", "hedging.reference", "hedging.samples", "hedging.simulation", "hedging.models", "hedging.strategy", "finance_data_access"]
 
 [[tool.importlinter.contracts]]
-name = "Samples consume delivery records rather than generators"
+name = "Samples consume delivery records rather than generators or estimators"
 type = "forbidden"
 source_modules = ["hedging.samples"]
-forbidden_modules = ["hedging.simulation.*", "hedging.reference"]
-ignore_imports = ["hedging.samples -> hedging.simulation.contracts", "hedging.simulation -> hedging.simulation.contracts"]
+forbidden_modules = ["hedging.simulation.methods", "hedging.simulation.api.monte_carlo", "hedging.reference"]
 
 [[tool.importlinter.contracts]]
-name = "Simulation delivery contracts contain no estimation"
+name = "Monte Carlo and delivery contracts contain no estimation or feature extraction"
 type = "forbidden"
-source_modules = ["hedging.simulation.contracts"]
-forbidden_modules = ["hedging.reference"]
+source_modules = ["hedging.simulation.api"]
+forbidden_modules = ["hedging.simulation.methods", "hedging.features", "hedging.reference"]
 
 [[tool.importlinter.contracts]]
-name = "Models receive reference inputs without recomputing estimates"
+name = "Models and simulators do not select reference or feature estimators"
 type = "forbidden"
-source_modules = ["hedging.models"]
-forbidden_modules = ["hedging.reference"]
-ignore_imports = ["hedging.models.contracts -> hedging.reference", "hedging.models.training -> hedging.reference", "hedging.models.reference -> hedging.reference"]
-
-[[tool.importlinter.contracts]]
-name = "Classifier algorithms are independent"
-type = "independence"
-modules = ["hedging.models.classifiers.*"]
-
-[[tool.importlinter.contracts]]
-name = "Regression algorithms are independent"
-type = "independence"
-modules = ["hedging.models.regressors.*"]
-
-[[tool.importlinter.contracts]]
-name = "Model lifecycles receive algorithms through interfaces"
-type = "forbidden"
-source_modules = ["hedging.models.classifier", "hedging.models.experts", "hedging.models.direct"]
-forbidden_modules = ["hedging.models.classifiers", "hedging.models.regressors"]
-
-[[tool.importlinter.contracts]]
-name = "Monte Carlo invokes generators through their contract"
-type = "forbidden"
-source_modules = ["hedging.simulation.monte_carlo"]
-forbidden_modules = ["hedging.simulation.*", "hedging.reference"]
-ignore_imports = ["hedging.simulation.monte_carlo -> hedging.simulation.contracts"]
+source_modules = ["hedging.models", "hedging.simulation"]
+forbidden_modules = ["hedging.reference.methods", "hedging.features.methods"]
 
 [[tool.importlinter.contracts]]
 name = "Mechanisms compose innovations above delivery records"
 type = "layers"
-layers = ["hedging.simulation.mechanisms", "hedging.simulation.innovations", "hedging.simulation.contracts"]
+layers = ["hedging.simulation.methods.gaussian.mechanisms", "hedging.simulation.methods.gaussian.innovations", "hedging.simulation.api.contracts"]

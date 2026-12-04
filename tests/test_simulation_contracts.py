@@ -8,17 +8,10 @@ import pandas as pd
 import pytest
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
-from hedging.reference import (
-    FEATURE_COLUMNS,
-    FeatureSettings,
-    ReferenceSettings,
-    build_features,
-    estimate_reference,
-)
+from hedging.features import FEATURE_COLUMNS
 from hedging.samples import SamplePlan, build_samples, verify_sample_delivery
 from hedging.simulation import FamilyRequest, SimulationOutput, run_monte_carlo
-from hedging.simulation.contracts import verify_simulation_frame
-from hedging.simulation.gaussian import SimulationSettings, simulate_family
+from hedging.simulation.api.contracts import verify_simulation_frame
 
 
 def schedule():
@@ -77,6 +70,8 @@ def table_family(family="a", ids=("p7", "p2"), dgp="table", version="v1"):
 
 
 def test_common_monte_carlo_caller_accepts_independent_generating_laws():
+    from hedging.simulation.methods.gaussian import SimulationSettings, simulate_family
+
     def table_generator(*, family_id, path_ids, seed):
         # A deterministic table law has no random innovations; its seed is inert.
         ids = tuple(f"{family_id}/{path_ids[state]}" for state in ("N", "B"))
@@ -129,6 +124,35 @@ def test_common_monte_carlo_caller_accepts_independent_generating_laws():
     with pytest.raises(ValueError, match="distinct family"):
         run_monte_carlo(table_generator, [requests[0], requests[0]])
 
+    tokens = {"N": 7, "V": "p3", "B": "p2"}
+    request = FamilyRequest("independent", 7, tokens)
+    tokens.clear()
+
+    def incomplete(*, family_id, path_ids, seed):
+        path_ids.pop("V")
+        return table_generator(family_id=family_id, path_ids=path_ids, seed=seed)
+
+    with pytest.raises(ValueError, match="requested family/mechanisms"):
+        run_monte_carlo(incomplete, [request])
+    assert dict(request.path_ids) == {"N": 7, "V": "p3", "B": "p2"}
+
+
+@pytest.mark.parametrize("token", [[7], True])
+def test_family_request_rejects_invalid_private_tokens_at_construction(token):
+    with pytest.raises(ValueError):
+        FamilyRequest("independent", 7, {"N": token})
+
+
+@pytest.mark.parametrize("field, value", [("family_id", "other"), ("mechanism", "V")])
+def test_truth_ownership_is_checked_at_delivery(field, value):
+    output = table_family()
+    partial_truth = verify_simulation_frame(output.truth).iloc[[-1, 0]].copy()
+    partial_truth["true_beta"] = float("nan")
+    replace(output, truth=partial_truth).verify()
+    partial_truth.loc[partial_truth.index[0], field] = value
+    with pytest.raises(ValueError, match="path manifest"):
+        replace(output, truth=partial_truth)
+
 
 def test_common_caller_rejects_a_manifest_changed_after_generation():
     output = table_family()
@@ -143,7 +167,54 @@ def test_common_caller_rejects_a_manifest_changed_after_generation():
         )
 
 
+@pytest.mark.parametrize("leg", ["stock", "market"])
+def test_delivery_identity_includes_facts_released_within_its_clock(leg):
+    template = table_family()
+
+    def delivery(value, release):
+        market = pd.DataFrame(
+            {
+                "session": [10],
+                "available_at": [10],
+                "excess_return": [0.01],
+                "status": ["observed"],
+            }
+        )
+        stock = market.assign(series_id="p7", is_terminal=False)
+        changed = stock if leg == "stock" else market
+        changed.loc[0, ["available_at", "excess_return"]] = [release, value]
+        history = prepare_observations(
+            template.history.calendar,
+            template.history.series_ids,
+            stock,
+            market,
+            market_id=template.history.market_id,
+        )
+        return replace(template, history=history)
+
+    def value_as_of(output, close):
+        rows = output.history.at_close(close).set_index(["series_id", "session"])
+        return rows.at[("p7", 10), f"{leg}_excess"]
+
+    original = delivery(0.02, 13)
+    revised = delivery(0.80, 13)
+    later = delivery(0.02, 15)
+    for output in (original, revised, later):
+        output.verify()
+        assert pd.isna(value_as_of(output, 10))
+    assert value_as_of(original, 13) == 0.02
+    assert value_as_of(revised, 13) == 0.80
+    assert pd.isna(value_as_of(later, 13))
+    assert value_as_of(later, 15) == 0.02
+    assert len({original.content_id, revised.content_id, later.content_id}) == 3
+    # Neither release can be observed by the last permitted close (34).
+    assert delivery(0.02, 35).content_id == delivery(0.80, 36).content_id
+
+
 def observable_features(history):
+    from hedging.features.methods.causal import FeatureSettings, build_features
+    from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
+
     pairs = PairSelection(
         stock_terminal=False,
         stock_unknown=False,
