@@ -7,15 +7,19 @@ from functools import partial
 import hashlib
 import json
 from pathlib import Path
+from shutil import which
 import subprocess
 import tempfile
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.dataset as ds
 
 from hedging.domain import MECHANISMS, PairSelection, TradingCalendar
 from hedging.paths import data_root, project_root
 from hedging.real_data import prepare_ciz_observations
+from hedging.real_data.ciz import ciz_return_status
 from hedging.real_data.cohort_io import SPY_PERMNO, load_fixed_cohort
 from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 from hedging.reference.methods.ew_math import ew_slope
@@ -59,22 +63,74 @@ def write_json(path, value):
     )
 
 
-def load_training_study(study):
-    """Open exactly four annual CIZ partitions and the matching RF rows."""
-    study = Path(study)
+def training_partitions(study, subpath, columns, keys, date_key, receipts):
+    """Read only training rows, fingerprinting each contributing dataset fragment."""
+    dataset = ds.dataset(study / subpath, format="parquet")
+    day = ds.field(date_key)
+    bounds = (day >= FIRST) & (day <= LAST)
+    pieces = []
+    for fragment in dataset.get_fragments(filter=bounds):
+        table = fragment.to_table(columns=columns, filter=bounds)
+        if not table.num_rows:
+            continue
+        path = Path(fragment.path)
+        ordered = table.sort_by([(key, "ascending") for key in keys])
+        ordered = ordered.combine_chunks().replace_schema_metadata(None)
+        sink = pa.BufferOutputStream()
+        with pa.ipc.new_stream(sink, ordered.schema) as writer:
+            writer.write_table(ordered)
+        record = {"training_rows_sha256": hashlib.sha256(sink.getvalue()).hexdigest()}
+        if fragment.metadata.num_rows == table.num_rows:
+            record["file_sha256"] = digest(path)
+        receipts[path.relative_to(study).as_posix()] = record
+        pieces.append(table.to_pandas())
+    if not pieces:
+        raise ValueError(f"No 2006–2009 training rows in {subpath}")
+    return pd.concat(pieces, ignore_index=True)
+
+
+def load_training_study(study, *, rf_unit=None):
+    """Load a stock-batch or annual CIZ extract on the same bounded training clock."""
+    study = Path(study).resolve()
     meta = json.loads((study / "manifest.json").read_text())
-    if meta.get("spy_permno") != SPY_PERMNO or meta.get("rf_unit") != "decimal":
-        raise ValueError("Expected the project's SPY study and decimal daily RF")
+    if meta.get("spy_permno") != SPY_PERMNO:
+        raise ValueError("The study manifest must identify SPY")
+    try:
+        start, end = map(date.fromisoformat, meta["date_bounds"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            "Expected the study extraction date_bounds in its manifest"
+        ) from exc
+    inclusive = meta.get("inclusive_end")
+    if (
+        not isinstance(inclusive, bool)
+        or start > FIRST
+        or end < LAST
+        or (end == LAST and not inclusive)
+    ):
+        raise ValueError(
+            "The declared study dates must cover the full training interval"
+        )
+    declared = meta.get("rf_unit")
+    if rf_unit is not None and declared is not None and declared != rf_unit:
+        raise ValueError("Explicit RF unit conflicts with the study manifest")
+    unit = declared if rf_unit is None else rf_unit
+    if unit not in ("decimal", "percent"):
+        raise ValueError(
+            "Supply the verified RF unit with --rf-unit decimal or --rf-unit percent"
+        )
     cohort_file = study / "cohort.parquet"
     members = load_fixed_cohort(cohort_file).permno.to_numpy()
-    bounds = [("dlycaldt", ">=", FIRST), ("dlycaldt", "<=", LAST)]
-    chunks = []
-    hashes = {"cohort.parquet": digest(cohort_file)}
-    for year in range(FIRST.year, LAST.year + 1):
-        name = f"daily/{year}.parquet"
-        chunks.append(pd.read_parquet(study / name, columns=FIELDS, filters=bounds))
-        hashes[name] = digest(study / name)
-    daily = pd.concat(chunks, ignore_index=True)
+    receipts = {}
+    hashes = {
+        "cohort.parquet": digest(cohort_file),
+        "manifest.json": digest(study / "manifest.json"),
+        "rf_unit": unit,
+        "training_partitions": receipts,
+    }
+    daily = training_partitions(
+        study, "daily", FIELDS, ["permno", "dlycaldt"], "dlycaldt", receipts
+    )
     spy = daily.loc[daily.permno.eq(SPY_PERMNO)].sort_values("dlycaldt")
     sessions = pd.DatetimeIndex(spy.dlycaldt)
     if (
@@ -82,23 +138,33 @@ def load_training_study(study):
         or sessions[0].date() != FIRST
         or sessions[-1].date() != LAST
         or not sessions.is_unique
-        or not spy.dlyretmissflg.eq("NA").all()
         or not np.array_equal(
             spy.dlyprevdt.to_numpy()[1:], spy.dlycaldt.to_numpy()[:-1]
         )
     ):
         raise ValueError("Incomplete or inconsistent training SPY session chain")
-    rf = pd.read_parquet(
-        study / "factors.parquet",
-        columns=["date", "rf"],
-        filters=[("date", ">=", FIRST), ("date", "<=", LAST)],
-    ).sort_values("date")
+    previous = pd.Series(sessions, index=sessions).shift()
+    previous.iloc[0] = pd.Timestamp(spy.dlyprevdt.iloc[0])
+    if (
+        not ciz_return_status(spy, previous).eq("observed").all()
+        or not spy.dlydelflg.eq("N").all()
+    ):
+        raise ValueError(
+            "The fixed market requires observed one-session, nonterminal SPY returns"
+        )
+    rf = training_partitions(
+        study, "factors.parquet", ["date", "rf"], ["date"], "date", receipts
+    )
+    rf = rf.sort_values("date")
+    rf["rf"] = pd.to_numeric(rf.rf, errors="raise").astype(float)
+    if unit == "percent":
+        rf["rf"] = rf.rf / 100
     if not sessions.equals(pd.DatetimeIndex(rf.date)) or not np.isfinite(rf.rf).all():
         raise ValueError("RF must cover every training SPY session exactly once")
-    hashes["training_rf_rows"] = hashlib.sha256(
-        rf.to_csv(index=False, float_format="%.17g", lineterminator="\n").encode()
-    ).hexdigest()
-    market = pd.Series(spy.dlyret.to_numpy() - rf.rf.to_numpy(), index=sessions)
+    market = pd.Series(
+        pd.to_numeric(spy.dlyret).to_numpy(dtype=float) - rf.rf.to_numpy(),
+        index=sessions,
+    )
     clock = TradingCalendar(sessions, previous_session=spy.dlyprevdt.iloc[0])
     return members, daily, rf, market, clock, hashes
 
@@ -262,18 +328,30 @@ def first_family(law, market, anchors):
         request = FamilyRequest("calibration-smoke", seed, tokens)
         try:
             (family,) = run_monte_carlo(generate, [request])
-            return {"seed": seed, "generation_id": family.generation_id}
+            return {
+                "seed": seed,
+                "generation_id": family.generation_id,
+                "family_id": request.family_id,
+                "path_ids": tokens,
+                "anchor_session": str(anchor.session.date()),
+                "anchor_series_id": int(anchor.series_id),
+                "window_start": str(window.index[0].date()),
+                "window_end": str(window.index[-1].date()),
+                "onset": generate.onset,
+            }
         except OnsetCollision:
             continue
     raise RuntimeError("All smoke-test onsets collided with a background jump")
 
 
-def rebuild(study, output):
+def rebuild(study, output, *, rf_unit=None):
     output = Path(output)
     if output.exists():
         raise FileExistsError(f"Choose a new private output directory: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
-    members, daily, rf, market, clock, hashes = load_training_study(study)
+    members, daily, rf, market, clock, hashes = load_training_study(
+        study, rf_unit=rf_unit
+    )
     source_id = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     print("Estimating the training reference and month-end anchors", flush=True)
     settings, matrices, anchors = training_reference(
@@ -306,18 +384,34 @@ def rebuild(study, output):
         files = write_law(bundle, bg.as_record(), shocks)
         law = load_frozen_law(**files)
         smoke = first_family(law, market, anchors)
-        root = project_root(Path(__file__))
-        revision = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
+        anchors[["series_id", "session", "beta_after", "residual_sd"]].to_parquet(
+            bundle / "training-anchors.parquet", index=False
         )
+        market.rename("market_excess").rename_axis("session").reset_index().to_parquet(
+            bundle / "training-market.parquet", index=False
+        )
+        design_files = {
+            name: digest(bundle / name)
+            for name in ("training-anchors.parquet", "training-market.parquet")
+        }
+        root = project_root(Path(__file__))
+        revision = None
+        if which("git"):
+            revision = (
+                subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                ).stdout.strip()
+                or None
+            )
         write_json(
             bundle / "manifest.json",
             {
-                "code_revision": revision.stdout.strip() or None,
+                "code_revision": revision,
+                "design_files": design_files,
                 "producer_sha256": digest(Path(__file__)),
                 "lockfile_sha256": digest(root / "uv.lock"),
                 "training_start": str(FIRST),
@@ -346,5 +440,10 @@ if __name__ == "__main__":
         type=Path,
         default=project_root() / "reports" / "fixed-market-calibration",
     )
+    parser.add_argument(
+        "--rf-unit",
+        choices=("decimal", "percent"),
+        help="Verified units in factors.parquet; required when the study manifest omits them.",
+    )
     args = parser.parse_args()
-    rebuild(args.study, args.output)
+    rebuild(args.study, args.output, rf_unit=args.rf_unit)
