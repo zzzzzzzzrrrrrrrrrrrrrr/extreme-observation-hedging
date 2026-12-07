@@ -10,7 +10,7 @@ from pandas.testing import assert_frame_equal
 
 from hedging.domain import PairSelection, TradingCalendar, prepare_observations
 from hedging.features.methods.causal import FeatureSettings, build_features
-from hedging.models.methods.step8_features import (
+from hedging.features.methods.step8 import (
     BASE_FEATURES,
     BO_FEATURES,
     BV_FEATURES,

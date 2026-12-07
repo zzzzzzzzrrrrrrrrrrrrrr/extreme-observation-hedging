@@ -15,7 +15,7 @@ import tempfile
 import numpy as np
 import pandas as pd
 
-from hedging.models.methods.step8_features import (
+from hedging.features.methods.step8 import (
     BASE_FEATURES,
     BO_FEATURES,
     BV_FEATURES,

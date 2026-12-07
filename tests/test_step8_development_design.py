@@ -8,6 +8,8 @@ import sys
 import numpy as np
 import pandas as pd
 
+from hedging.real_data import step8_study as real_data
+
 NOTEBOOKS = Path(__file__).resolve().parents[1] / "notebooks"
 observable_spec = importlib.util.spec_from_file_location(
     "step8_observables", NOTEBOOKS / "step8_observables.py"
@@ -15,12 +17,6 @@ observable_spec = importlib.util.spec_from_file_location(
 observables = importlib.util.module_from_spec(observable_spec)
 sys.modules[observable_spec.name] = observables
 observable_spec.loader.exec_module(observables)
-real_data_spec = importlib.util.spec_from_file_location(
-    "step8_real_data", NOTEBOOKS / "step8_real_data.py"
-)
-real_data = importlib.util.module_from_spec(real_data_spec)
-sys.modules[real_data_spec.name] = real_data
-real_data_spec.loader.exec_module(real_data)
 MODULE = "step8_development_inputs"
 spec = importlib.util.spec_from_file_location(
     MODULE, Path(__file__).resolve().parents[1] / "notebooks" / f"{MODULE}.py"

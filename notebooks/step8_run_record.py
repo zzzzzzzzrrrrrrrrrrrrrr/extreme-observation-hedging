@@ -9,7 +9,7 @@ import subprocess
 
 import pandas as pd
 
-from hedging.models.methods.step8_features import FEATURE_SPEC_ID
+from hedging.features.methods.step8 import FEATURE_SPEC_ID
 from hedging.paths import project_root
 from hedging.simulation.methods.fixed_market.frozen import DGP_ID, DGP_VERSION
 from step8_development_inputs import (
@@ -53,8 +53,8 @@ def input_receipt(inputs, study, calibration, rf_unit):
     pieces = [
         checkout / "notebooks/step8_development_inputs.py",
         checkout / "notebooks/step8_observables.py",
-        checkout / "notebooks/step8_real_data.py",
-        *sorted((checkout / "src/hedging/models/methods/step8_features").glob("*.py")),
+        checkout / "src/hedging/real_data/step8_study.py",
+        *sorted((checkout / "src/hedging/features/methods/step8").glob("*.py")),
         *sorted(
             (checkout / "src/hedging/simulation/methods/fixed_market").glob("*.py")
         ),
@@ -111,8 +111,15 @@ def record_outputs(out):
         for p in (root / "notebooks").glob("step8_*.py")
         if not p.name.startswith(("step8_v2", "step8_v3"))
     ]
-    for package in ("step8_features", "step8_learning"):
-        sources.extend((root / "src/hedging/models/methods" / package).glob("*.py"))
+    sources.extend(
+        root / name
+        for name in (
+            "src/hedging/real_data/step8_study.py",
+            "src/hedging/strategy/step8_return_replay.py",
+        )
+    )
+    sources.extend((root / "src/hedging/features/methods/step8").glob("*.py"))
+    sources.extend((root / "src/hedging/models/methods/step8_learning").glob("*.py"))
     for name in ("model-freeze.json", "independent-scoring.json"):
         if not (out / "models" / name).is_file():
             raise ValueError(f"Missing required model record: {name}")

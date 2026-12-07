@@ -7,6 +7,19 @@ The same extract supplies Step 7 training in 2006–2009 and Step 8 observations
 in 2006–2014. Declare the verified RF unit as `decimal` or `percent`.
 The files under `reports/` are generated locally.
 
+## Source layout
+
+- `src/hedging/real_data/step8_study.py` reads and verifies the bounded study
+  extract against the Step 7 calibration receipt.
+- `src/hedging/features/methods/step8/` defines the causal predictors, and
+  the Step 8 modules under `src/hedging/models/methods/` fit and apply the
+  candidate models.
+- `src/hedging/strategy/step8_return_replay.py` contains the development
+  return replay for the prespecified partial-adjustment comparison. Its
+  full-adjustment behavior is checked against the shared return replay.
+- `notebooks/` contains the three reports and their experiment runners
+  and evaluation settings.
+
 ## Run from a clean checkout
 
 Run the commands from the repository root after [environment setup](../README.md#installation).

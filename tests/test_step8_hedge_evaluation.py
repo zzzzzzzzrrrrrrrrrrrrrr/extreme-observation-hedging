@@ -11,6 +11,7 @@ import pytest
 from hedging.domain import TradingCalendar
 from hedging.strategy import replay_returns
 from hedging.strategy.accounting import ReplayPolicy
+from hedging.strategy.step8_return_replay import replay_development_panel
 
 
 path = Path(__file__).resolve().parents[1] / "notebooks/step8_hedge_evaluation.py"
@@ -81,7 +82,7 @@ def test_batched_execution_matches_public_replay_including_missed_orders_and_exi
         expected_signals=dates[:-2],
         liquidation_session=dates[-1],
     )
-    private = evaluation._replay(
+    private = replay_development_panel(
         *[a[:, None] for a in (observed, market, stock, hedge, terminal, forecast)],
         band=0.1,
     )

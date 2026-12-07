@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from hedging.strategy.step8_return_replay import replay_development_panel
 import step8_hedge_evaluation as v1
 import step8_v2_evaluation as v2
 
@@ -191,7 +192,7 @@ def _real_differences(real, cut, counts):
     # Hold through forecast gaps exactly as in v2; intersect valuation support only
     # after running every account. Keep just one full account and its daily series in memory.
     def replay(method):
-        return v1._replay(*args, p.field(method + "_h2"))
+        return replay_development_panel(*args, p.field(method + "_h2"))
 
     common = np.ones(p.shape, dtype=bool)
     for method in METHODS:

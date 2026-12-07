@@ -3,7 +3,7 @@
 import pandas as pd
 
 from hedging.features.methods.causal import FeatureSettings, build_features
-from hedging.models.methods.step8_features import step8_features
+from hedging.features.methods.step8 import step8_features
 
 _BASE_SETTINGS = FeatureSettings(
     lookback_sessions=20,

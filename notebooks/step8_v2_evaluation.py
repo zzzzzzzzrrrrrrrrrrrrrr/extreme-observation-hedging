@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from hedging.strategy.step8_return_replay import replay_development_panel
 import step8_hedge_evaluation as v1
 
 
@@ -66,7 +67,8 @@ def _sequential_contrasts(real, energy_cut, counts):
     # Forecast NAs retain each account's prior holding. Only valuation support is
     # intersected, after execution, so missing instructions never liquidate trades.
     loss = {
-        name: v1._replay(*static, p.field(name + "_h2")).gross ** 2 for name in METHODS
+        name: replay_development_panel(*static, p.field(name + "_h2")).gross ** 2
+        for name in METHODS
     }
     common = np.logical_and.reduce([np.isfinite(s) for s in loss.values()])
     strata = v1._strata(

@@ -11,7 +11,7 @@ import pandas as pd
 
 from hedging.domain import PairSelection
 from step8_observables import features_from_reference
-from step8_real_data import FIRST, TRAIN_END, stock_batch, study_design
+from hedging.real_data.step8_study import FIRST, TRAIN_END, stock_batch, study_design
 from hedging.reference.methods.ew import ReferenceSettings, estimate_reference
 from hedging.reference.methods.ew_math import ew_slope
 from hedging.simulation import FamilyRequest, run_monte_carlo
