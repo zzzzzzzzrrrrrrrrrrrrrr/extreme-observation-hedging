@@ -1,6 +1,7 @@
 """Default causal features computed from observable EW reference rows."""
 
 from dataclasses import dataclass
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
@@ -13,7 +14,12 @@ from hedging.reference.methods.ew_math import (
     integer_count,
 )
 
-__all__ = ["FeatureSettings", "build_features"]
+__all__ = [
+    "FeatureSettings",
+    "build_features",
+    "build_features_dense",
+    "build_lagged_market_feature",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -46,10 +52,10 @@ class FeatureSettings:
             raise ValueError("event_threshold must be finite and positive")
 
 
-def _features_one(rows, feature):
-    z = rows[
-        ["series_id", "session", "beta_before", "beta_se_before", "market_excess"]
-    ].copy()
+def _feature_values(rows, feature):
+    z = {
+        name: rows[name] for name in ("beta_before", "beta_se_before", "market_excess")
+    }
     e = rows["residual"]
     z["standardized_residual"] = e.div(
         rows["scale_before"].where(rows["scale_before"] > 0)
@@ -63,7 +69,7 @@ def _features_one(rows, feature):
     )
     rolling = dict(window=feature.lookback_sessions, min_periods=feature.min_periods)
     z["market_volatility"] = rows["market_excess"].shift().rolling(**rolling).std()
-    corr = e.shift(1).rolling(**rolling).corr(e.shift(2))
+    corr = e.shift(1).rolling(**rolling).corr(e.shift(2), pairwise=False)
     z["residual_lag1_corr"] = corr.where(np.isfinite(corr)).clip(-1, 1)
     z["market_residual_product"] = rows["market_excess"] * e
 
@@ -75,7 +81,14 @@ def _features_one(rows, feature):
         slope, _, _ = ew_slope(x_ew, y, feature.beta_shrinkage)
         slopes.append(slope)
     z["fast_minus_slow_beta"] = (slopes[0] - slopes[1]).shift()
-    return z[["series_id", "session", *FEATURE_COLUMNS]]
+    return z
+
+
+def _features_one(rows, feature):
+    result = rows[["series_id", "session"]].copy()
+    for name, values in _feature_values(rows, feature).items():
+        result[name] = values
+    return result[["series_id", "session", *FEATURE_COLUMNS]]
 
 
 def build_features(
@@ -123,4 +136,89 @@ def build_features(
                 "Reference rows must cover each expected session exactly once"
             )
         frames.append(_features_one(group, settings))
+    return pd.concat(frames, ignore_index=True)
+
+
+def build_features_dense(
+    reference: Mapping[str, np.ndarray], settings: FeatureSettings
+) -> np.ndarray:
+    """Batch default features from dense reference arrays using the keyed arithmetic.
+
+    Each input has shape [family, path, session], on a complete ordered grid.
+    Returns must be finite and every update admitted. Unavailable prior estimates
+    remain NaN. The final output axis follows FEATURE_COLUMNS; is_extreme is
+    represented numerically by 0/1/NaN. Callers choose the reference producer.
+    """
+    columns = (
+        "beta_before",
+        "beta_se_before",
+        "market_excess",
+        "stock_excess",
+        "residual",
+        "scale_before",
+        "update_applied",
+    )
+    values = {name: np.asarray(reference[name]) for name in columns}
+    shape = values["market_excess"].shape
+    if (
+        len(shape) != 3
+        or min(shape) == 0
+        or any(value.shape != shape for value in values.values())
+        or any(np.isinf(value).any() for value in values.values())
+        or not all(
+            np.isfinite(values[name]).all()
+            for name in ("market_excess", "stock_excess")
+        )
+        or values["update_applied"].dtype != bool
+        or not values["update_applied"].all()
+    ):
+        raise ValueError(
+            "Require aligned complete dense reference arrays with all updates admitted"
+        )
+    families, paths, sessions = shape
+    rows = {
+        name: pd.DataFrame(value.transpose(2, 0, 1).reshape(sessions, -1))
+        for name, value in values.items()
+    }
+    features = _feature_values(rows, settings)
+    result = np.stack(
+        [
+            features[name].to_numpy(dtype=float, na_value=np.nan)
+            for name in FEATURE_COLUMNS
+        ],
+        axis=-1,
+    )
+    return (
+        result.reshape(sessions, families, paths, len(FEATURE_COLUMNS))
+        .transpose(1, 2, 0, 3)
+        .copy()
+    )
+
+
+def build_lagged_market_feature(reference: ReferenceResult) -> pd.DataFrame:
+    """Return the preceding market session's absolute excess return, keyed by stock.
+
+    Require the complete reference clock so missing market returns remain gaps
+    rather than shifting the last observed value across an absent session.
+    """
+    history = reference.source_history
+    clock = history.calendar
+    sessions = clock.sessions[
+        clock.position(reference.start) : clock.position(reference.end) + 1
+    ]
+    rows = reference.rows[["series_id", "session", "market_excess"]].copy()
+    rows.attrs.clear()
+    groups = rows.groupby("series_id", sort=False, dropna=False)
+    if set(groups.indices) != set(history.series_ids):
+        raise ValueError("Reference rows must cover the expected series")
+    frames = []
+    for series_id in history.series_ids:
+        group = groups.get_group(series_id).sort_values("session")
+        if not pd.Index(group["session"]).equals(sessions):
+            raise ValueError(
+                "Reference rows must cover each expected session exactly once"
+            )
+        result = group[["series_id", "session"]].copy()
+        result["lagged_abs_market"] = group.market_excess.shift().abs()
+        frames.append(result)
     return pd.concat(frames, ignore_index=True)

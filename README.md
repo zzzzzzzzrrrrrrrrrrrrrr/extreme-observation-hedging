@@ -301,18 +301,71 @@ through 2025. When `selected_stocks_2005.csv` is present, it also checks that
 independently recorded membership. The fixed stock list is
 `cohort_2005_ciz/cohort.parquet` under the configured data directory.
 
-Run `empirical-calibration.ipynb`, `empirical-simulation.ipynb` and
-`empirical-sequential.ipynb` in that order to produce the baseline under
-`reports/reruns/empirical-analysis/`. The companion notebooks
-`reference-support-diagnostics.ipynb`, `reference-simulation-sensitivity.ipynb`
-and `reference-impact-sensitivity.ipynb` use that baseline in the order listed.
-The market-mismatch draft reads the current calibration. The mechanism-ablation
-draft uses the current simulation, support diagnostics and fitted sensitivity model.
+Use these consolidated research entry points:
+
+| Notebook | Purpose |
+| --- | --- |
+| [research-main.ipynb](notebooks/research-main.ipynb) | Current fixed versus empirical-body/fixed-tail hybrid: matched generation, separate refitting with frozen home calibrations, cross-environment comparison and full-cohort 2011 development replay. Requires explicitly configured inputs and a new output directory. |
+| [empirical-baseline.ipynb](notebooks/empirical-baseline.ipynb) | Legacy Gaussian baseline: development calibration, simulated fitting/evaluation, and chronological hedge replay. |
+| [research-robustness.ipynb](notebooks/research-robustness.ipynb) | Recent-support sensitivity, downstream impacts, mechanism ablation, and market-distribution mismatch. |
+
+The optional [empirical-body generator](src/hedging/simulation/methods/hybrid/empirical_body.py)
+and [joint FHS background](src/hedging/simulation/methods/hybrid/joint_fhs.py)
+are explicitly selected hybrid variants. The empirical-body method has a standalone
+native-treatment entry and an explicit published-treatment entry for paired
+comparisons. Native treatments have a separate version; the current notebook
+retains its recorded paired convention. FHS remains a background component.
+The [diffusion method](src/hedging/simulation/methods/diffusion) contains the
+conditional DDPM, pilot/search training conventions, checkpoint loading and an
+independent family generator. Reusable algorithms do not require archived scripts
+or private machine paths at import time.
+The empirical-body configuration has not established a downstream improvement;
+the joint FHS configuration did not pass its background screen. Neither is a
+replacement default. Notebook helpers retain input loading, experiment selection,
+calls to model fitting and evaluation, and report writing. Saved runs under ignored `reports/`
+retain their original source snapshots and settings.
+
+Additional classifier candidates are [RBF](src/hedging/models/methods/state/rbf.py),
+[MLP](src/hedging/models/methods/state/mlp.py), and
+[random forest](src/hedging/models/methods/state/random_forest.py). They share the
+existing `fit_classifier` caller and named N/O/V/B probability contract.
+[Alignment/energy candidates](src/hedging/features/methods/market_residual_features.py)
+and [observable GLR](src/hedging/features/methods/glr.py) supplement the already
+landed compact-nine configuration; they do not change its default predictors.
+Dense synthetic reference/features use the existing EW/causal owners.
+Alarm, probability and background diagnostics now live in `hedging.evaluation`.
+
+The baseline and robustness notebooks default to no selected section. Choose one
+section in the first configuration cell, restart the kernel, and run all cells;
+restart again before switching sections. This selector prevents accidental
+cross-section state reuse; it is not a holdout-access sandbox. Each section
+retains its original settings and output directory under `reports/reruns/`.
+
+Run baseline `calibration`, `simulation`, and `sequential` in that order when
+those stages are authorized. In robustness, run `support` before `simulation`;
+`impact` additionally needs baseline sequential outputs, and `ablation` needs
+the baseline simulation and fitted sensitivity. `mismatch` needs only baseline
+calibration. Main EW and fast/slow beta readiness remain cumulative; the
+recent-support rule is a sensitivity experiment.
+
+These historical sections are not a development-only substitute for the
+current main experiment: calibration fingerprints complete saved input files,
+and chronological replay reads 2015–2019 validation. Keep 2020–2025 final
+outcomes sealed until method freeze, and authorize data access separately from
+notebook selection. Consolidating sources does not rerun or revalidate results.
+
+New notebook provenance hashes executable code and the provenance helper while
+ignoring the section selector value, output, and presentation-only changes.
+All other code remains fingerprinted, including other sections. Existing
+byte-based hashes intentionally do not match: retain archived results and
+reproduce them with their recorded revision, or generate matching upstream
+artifacts for the consolidated source. Never overwrite provenance to force
+reuse of incompatible artifacts.
 
 Each research report has one executable notebook. The empirical notebooks also
-use the shared `empirical_accounts.py` and `simulation_population.py` helpers
-in the same directory. Save shared notebooks without licensed
-records in their outputs. Quarto is an optional, separately installed renderer
+use the shared `empirical_accounts.py`, `simulation_population.py`, and
+`notebook_provenance.py` helpers in the same directory. Save shared notebooks
+without licensed records in their outputs. Quarto is an optional, separately installed renderer
 that consumes the same `.ipynb` files; no parallel source or conversion step is
 needed. For example, after executing and inspecting a notebook:
 

@@ -681,6 +681,10 @@ loaded = loaded_project()
 owner = next((p for p in candidate_owners if entry == p or entry.startswith(p + ".")), None)
 if owner in candidate_owners:
     peers = candidate_owners - {owner}
+    # The explicit hybrid variants compose the fixed method's public numerical
+    # operations. This one-way exception does not admit other peer imports.
+    if owner == "hedging.simulation.methods.hybrid":
+        peers -= {"hedging.simulation.methods.fixed_market"}
     assert not any(m == p or m.startswith(p + ".") for m in loaded for p in peers), (entry, loaded)
 if ".methods" not in entry:
     assert not any(".methods" in m for m in loaded), (entry, loaded)

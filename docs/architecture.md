@@ -147,6 +147,14 @@ Python imports point from a consumer to the public contracts it needs:
   concrete algorithms. Algorithm owners are independent, including siblings in
   a role package. Monte Carlo calls the supplied generator through `FamilyGenerator`.
   The Gaussian method composes its own innovations and state mechanisms.
+  The explicitly compositional `simulation.methods.hybrid` owner may use the
+  public numerical entry points of `simulation.methods.fixed_market`. This is
+  a one-way dependency: fixed and diffusion do not import hybrid or one another.
+  Hybrid generation must not require running a complete fixed control or
+  intercepting its private random-number calls. Paired experiments supply
+  verified treatment records explicitly; native and paired treatment conventions
+  have distinct method identities. Further composition needs a declared import
+  boundary rather than a blanket exception for all simulation peers.
 - Probability calibration and combination use prediction records, not fitted
   algorithms. Decision uses forecast contracts. Execution and Ledger each use
   accounting records and cannot import or call each other.
@@ -157,6 +165,32 @@ Python imports point from a consumer to the public contracts it needs:
 Imports are acyclic and cause no network access, provider connection, research
 output writes or job submission. Public changes update callers, examples and
 relevant tests together. Internal changes do not require unrelated owners to change.
+
+### Concrete method locations
+
+`simulation/methods/fixed_market` retains the fixed generating law and its
+independent multi-stock background control. `simulation/methods/diffusion` owns
+conditional DDPM training, checkpoint loading and standalone family generation;
+its pilot and search specifications retain their different random/checkpoint
+conventions. `simulation/methods/hybrid` owns empirical-body substitution and
+joint FHS. FHS currently supplies backgrounds only, not an additional complete
+N/O/V/B generator. There is no separate components layer.
+
+State candidates live in `models/methods/state`: HGB, RBF approximation plus
+logistic regression, MLP and random forest use the existing classifier protocol.
+Tuning populations and searches are selected by callers. Feature computations
+live in `features/methods`: `causal`, `market_residual_features`, and `glr` retain
+distinct formulas, explicit grids and observable-only inputs. Window lengths and
+predictor subsets are configurations, not separate implementations. Oracle
+diagnostics are not predictor entry points.
+
+Alarm, probability and background statistics belong to `evaluation/alarms.py`,
+`probabilities.py` and `background.py`; paired uncertainty and summaries belong
+to `evaluation/inference.py`. The active empirical-body notebook and synthetic
+example select settings, call these owners, retain artifacts and display results.
+They do not maintain copies of the statistical algorithms. The historical
+baseline and robustness collections are outside this extraction. Archived
+executable comparisons remain bound to their recorded source and input identities.
 
 ## Architectural Invariants
 

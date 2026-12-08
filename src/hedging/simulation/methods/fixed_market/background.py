@@ -283,7 +283,8 @@ class JumpLaw:
     def branching_radius(self):
         return max(self.market_clock[1], self.stock_clock[1])
 
-    def draw(self, rng, m, spill):
+    def draw_details(self, rng, m, spill):
+        """Publish latent branch draws for explicit background composition."""
         n = len(m)
         gates, signs, sizes = rng.random((n, 3)).T
         base, own, cross, decay, contemp, env = self.stock_clock
@@ -317,6 +318,7 @@ class JumpLaw:
         ) * mean_size(self.negative_tail)
         z = core.copy()
         jump = np.empty(n, bool)
+        probabilities = np.empty(n)
         for t in range(n):
             hazard = (
                 base * np.exp(env * spill[t])
@@ -325,13 +327,34 @@ class JumpLaw:
                 + contemp * is_market[t]
             )
             prob = -np.expm1(-hazard)
+            probabilities[t] = prob
             jump[t] = gates[t] < prob
             if jump[t]:
                 z[t] = positive[t] if signs[t] < prob_pos[t] else -negative[t]
             z[t] -= prob * mark_mean[t]
             h_stock = decay * h_stock + (1 - decay) * jump[t]
             h_market = md * h_market + (1 - md) * is_market[t]
-        return z, jump
+        tail_raw = np.where(signs < prob_pos, positive, -negative)
+        raw = np.where(jump, tail_raw, core)
+        return {
+            "uniform_gate": gates.copy(),
+            "uniform_sign": signs.copy(),
+            "uniform_size": sizes.copy(),
+            "jump_probability": probabilities,
+            "positive_tail_probability": prob_pos,
+            "tail_flags": jump,
+            "tail_raw": tail_raw,
+            "tail_mean": mark_mean,
+            "body_A": core,
+            "raw_A": raw,
+            "conditional_mean_A": probabilities * mark_mean,
+            "innovation_A": z,
+            "reconstructed_innovation_A": raw - probabilities * mark_mean,
+        }
+
+    def draw(self, rng, m, spill):
+        details = self.draw_details(rng, m, spill)
+        return details["innovation_A"], details["tail_flags"]
 
 
 @dataclass(frozen=True)

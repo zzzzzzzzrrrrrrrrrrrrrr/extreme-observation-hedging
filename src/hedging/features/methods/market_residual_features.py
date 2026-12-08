@@ -7,8 +7,18 @@ import numpy as np
 import pandas as pd
 
 from hedging.reference import ReferenceResult
+from hedging.domain import TradingCalendar
+from hedging.features import FEATURE_COLUMNS
 
-__all__ = ["EVIDENCE_COLUMNS", "EvidenceSettings", "build_evidence_features"]
+__all__ = [
+    "EVIDENCE_COLUMNS",
+    "EvidenceSettings",
+    "build_evidence_features",
+    "AlignmentSettings",
+    "alignment_feature_columns",
+    "build_alignment_features",
+    "alignment_features_dense",
+]
 
 EVIDENCE_COLUMNS = (
     "bounded_market_residual_score",
@@ -146,4 +156,184 @@ def build_evidence_features(
                 "Reference rows must cover each expected session exactly once"
             )
         frames.append(_one(group, settings))
+    return pd.concat(frames, ignore_index=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AlignmentSettings:
+    """Trailing session windows and componentwise clipping, shared by all subsets."""
+
+    windows: tuple[int, ...]
+    clip: float
+
+    def __post_init__(self):
+        windows = tuple(self.windows)
+        if (
+            not windows
+            or len(set(windows)) != len(windows)
+            or any(
+                isinstance(w, (bool, np.bool_)) or not isinstance(w, Integral) or w < 2
+                for w in windows
+            )
+        ):
+            raise ValueError("Require distinct integer session windows >= 2")
+        if (
+            isinstance(self.clip, (bool, np.bool_))
+            or not isinstance(self.clip, Real)
+            or not np.isfinite(self.clip)
+            or self.clip <= 0
+        ):
+            raise ValueError("clip must be finite and positive")
+        object.__setattr__(self, "windows", windows)
+
+
+def alignment_feature_columns(settings: AlignmentSettings) -> tuple[str, ...]:
+    """Names of optional observables, independent of any baseline/subset choice."""
+    return (
+        "standardized_market_return",
+        *(
+            f"{name}_{window}"
+            for window in settings.windows
+            for name in (
+                "market_residual_alignment",
+                "clipped_alignment",
+                "residual_energy",
+                "residual_concentration",
+                "market_energy",
+            )
+        ),
+    )
+
+
+def _alignment_columns(settings, feature_columns):
+    available = alignment_feature_columns(settings)
+    if feature_columns is None:
+        return available
+    if isinstance(feature_columns, (str, set, frozenset, dict)):
+        raise ValueError("Select an ordered subset of alignment feature names")
+    names = tuple(feature_columns)
+    if not names or len(set(names)) != len(names) or not set(names) <= set(available):
+        raise ValueError("Select distinct names from alignment_feature_columns")
+    return names
+
+
+def alignment_features_dense(
+    base: np.ndarray,
+    settings: AlignmentSettings,
+    *,
+    feature_columns: tuple[str, ...] | None = None,
+) -> np.ndarray:
+    """Produce optional evidence from [..., session, FEATURE_COLUMNS] observables.
+
+    The session axis must be a complete ordered clock, including NaN observations.
+    z is standardized_residual and q is market_excess / market_volatility, where
+    the latter is the caller's causal prior market SD. Alignment is sum(q*z) /
+    sqrt(sum(q²)); clipped alignment replaces each q and z by clip(q) and clip(z)
+    in both numerator and denominator. This differs from clipping the product.
+    Energy means z² or q²; concentration is max(z²)/sum(z²), zero if all z=0.
+    Every dependent window must be complete. Zero market energy is unavailable.
+    Only the selected new columns are returned, in their declared order.
+    """
+    names = _alignment_columns(settings, feature_columns)
+    base = np.asarray(base, dtype=float)
+    if (
+        base.ndim < 2
+        or base.shape[-1] != len(FEATURE_COLUMNS)
+        or min(base.shape) == 0
+        or np.isinf(base).any()
+    ):
+        raise ValueError("Require nonempty finite-or-missing baseline feature arrays")
+    sessions = base.shape[-2]
+
+    def wide(name):
+        return pd.DataFrame(
+            base[..., FEATURE_COLUMNS.index(name)].reshape(-1, sessions).T
+        )
+
+    z, scale = wide("standardized_residual"), wide("market_volatility")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        q = wide("market_excess").div(scale.where(scale > 0))
+        qc, zc = (
+            q.clip(-settings.clip, settings.clip),
+            z.clip(-settings.clip, settings.clip),
+        )
+        q2, z2, qc2, product, clipped = q * q, z * z, qc * qc, q * z, qc * zc
+        _no_infinity(q, q2, z2, qc2, product, clipped)
+        outputs = {"standardized_market_return": q}
+
+        def aggregate(values, window, operation):
+            result = getattr(values.rolling(window, min_periods=window), operation)()
+            ready = values.notna().rolling(window, min_periods=1).sum().eq(window)
+            if (ready & ~np.isfinite(result)).to_numpy().any():
+                raise FloatingPointError(
+                    "Nonfinite aggregate on a ready alignment window"
+                )
+            return result
+
+        for window in settings.windows:
+            market = aggregate(q2, window, "sum")
+            bounded_market = aggregate(qc2, window, "sum")
+            residual = aggregate(z2, window, "sum")
+            outputs[f"market_residual_alignment_{window}"] = aggregate(
+                product, window, "sum"
+            ).div(market.where(market > 0).pow(0.5))
+            outputs[f"clipped_alignment_{window}"] = aggregate(
+                clipped, window, "sum"
+            ).div(bounded_market.where(bounded_market > 0).pow(0.5))
+            outputs[f"residual_energy_{window}"] = residual / window
+            concentration = aggregate(z2, window, "max").div(
+                residual.where(residual > 0)
+            )
+            outputs[f"residual_concentration_{window}"] = concentration.mask(
+                residual.eq(0), 0.0
+            )
+            outputs[f"market_energy_{window}"] = market / window
+        _no_infinity(*outputs.values())
+    return np.stack(
+        [outputs[name].to_numpy().T.reshape(base.shape[:-1]) for name in names], axis=-1
+    )
+
+
+def build_alignment_features(
+    base: pd.DataFrame,
+    calendar: TradingCalendar,
+    settings: AlignmentSettings,
+    *,
+    feature_columns: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """Return keyed optional evidence; callers compose baseline and selected extras.
+
+    Accept exactly the baseline observables and keys, with every calendar session
+    explicit between each series' first and last row. Metadata/truth is excluded.
+    """
+    names = _alignment_columns(settings, feature_columns)
+    keys = ["series_id", "session"]
+    if (
+        base.empty
+        or not base.columns.is_unique
+        or set(base) != {*keys, *FEATURE_COLUMNS}
+        or base[keys].isna().any().any()
+        or base.duplicated(keys).any()
+    ):
+        raise ValueError(
+            "Require unique stock/session keys and exactly baseline observables"
+        )
+    frames = []
+    for _, group in base.groupby("series_id", sort=False):
+        group = group.sort_values("session").reset_index(drop=True)
+        labels = pd.Index([calendar.label(value) for value in group.session])
+        first, last = calendar.position(labels[0]), calendar.position(labels[-1])
+        if not labels.equals(calendar.sessions[first : last + 1]):
+            raise ValueError(
+                "Every market session must be explicit, including missing inputs"
+            )
+        values = alignment_features_dense(
+            group[list(FEATURE_COLUMNS)].to_numpy(dtype=float, na_value=np.nan),
+            settings,
+            feature_columns=names,
+        )
+        result = group[keys].copy()
+        result.attrs.clear()
+        result[list(names)] = values
+        frames.append(result)
     return pd.concat(frames, ignore_index=True)

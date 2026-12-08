@@ -241,9 +241,12 @@ source_modules = ["hedging.reference.methods.ew_math"]
 forbidden_modules = ["hedging.reference.methods.*", "hedging.features.methods"]
 
 [[tool.importlinter.contracts]]
-name = "Simulation generators are independent"
+name = "Simulation generators compose only explicit hybrid dependencies"
 type = "independence"
 modules = ["hedging.simulation.methods.*"]
+ignore_imports = [
+    "hedging.simulation.methods.hybrid.** -> hedging.simulation.methods.fixed_market",
+]
 
 [[tool.importlinter.contracts]]
 name = "Execution and Ledger share records but not state ownership"
