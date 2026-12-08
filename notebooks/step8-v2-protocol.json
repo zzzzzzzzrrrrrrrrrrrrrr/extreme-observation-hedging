@@ -1,0 +1,21 @@
+{
+  "protocol": "bswa-paired-overlay-v2.0",
+  "law": "final-netB-robust-v1",
+  "dgp_id": "fixed-design-excess-stock-shocks",
+  "data": "Fixed daily development market and CRSP only, 2006-01-03 through 2014-12-31. V1 training, tuning and calibration roles are reused under their original stock/calendar/innovation separation.",
+  "candidates": ["v2_b_overlay", "v2_normal_overlay"],
+  "base": "Welch BSWA at the signal close. Both candidates share the same paired signed B head per horizon, BO classifier, priors, and smoothing.",
+  "b_target": "(B future true beta minus B current BSWA) minus (paired N future true beta minus N current BSWA), matched within ordinary family and market session; realized only during supervised training.",
+  "b_heads": "BO predictors, one fixed HistGradientBoostingRegressor per horizon: learning rate 0.08, max_iter 45, max_leaf_nodes 7, min_samples_leaf 50, early stopping disabled, seed 52940835; positive base weights.",
+  "normal_heads": "Only candidate 2 adds pooled N/O/V ridge, alpha=1 after weighted feature standardization, future true beta minus current BSWA; features: bswa_beta, beta_before, beta_se_before, ols_minus_bswa, fast_minus_slow_beta.",
+  "classifier": "Frozen v1 BO boosted classifier, v1 tuning and independent BO temperature calibration. Multiply calibrated class probabilities by target/source prior ratio and normalize.",
+  "gate_prior_NOVB": [0.4, 0.25, 0.25, 0.1],
+  "filter": "Initial correction zero. Each available close: c[h,t] = 0.5*c[h,t-1] + 0.5*(p_B*m_B[h] + optional m_normal[h]); published level BSWA_t + c[h,t]. Missing forecasts stay missing and reset the correction. All updates are per stock/path/variant, using only its own chronological observations.",
+  "fit": "Fit v2 heads only on training signals. Existing v1 tuned and calibrated classifier is fixed. No new settings are selected on tuning, real or test results.",
+  "fresh_test": "Reuse every attempted v1 reserved test anchor/start/onset, prefix family id with v2-, and add 2^32 to each original seed. Apply unchanged onset collision guard. Keep all admitted N/O/V/B and Vx1.5/Vx2 siblings. Prior v1 independent test outcomes informed the v2 research question; only innovations are fresh within reserved stock/calendar regimes.",
+  "comparators": ["bswa", "primary_direct_ridge", "primary_mixture", "turnover_matched_ew"],
+  "ew_control": "Reuse v1 frozen same-turnover EW mixture without matching again to v2 or to a test outcome.",
+  "inference": "No model ranking or selection on historical returns. Ordinary simulated horizon loss uses equal mechanism weights on common eligible signals. Apply 1999 whole-stock resamples for simulated paired uncertainty. Real A uses original cooldown and event availability, real B uses date-equal MSE, synchronized 20-session moving blocks (1999 resamples); uncertainty intervals are pointwise, conditional on the sampled fixed market.",
+  "execution": "Close t instruction, close t+1 eligible fill, return ending t+2 first; zero extra band, same return accounts, bounds and unilateral 1/5/10 bp turnover proxies as v1. The half adjustment applies to the forecast correction component.",
+  "interpretation": "Paired B head estimates a differential within the frozen DGP. This does not identify a causal effect in real CRSP. The fixed working prior describes path-class weights. No live prevalence, optimal policy or formal validation claim."
+}
