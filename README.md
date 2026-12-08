@@ -32,6 +32,8 @@ bounded extraction and formation coverage.
 Use `hedging.real_data` for the saved-study and in-memory CIZ entry points.
 Use `hedging.simulation.methods.gaussian` for baseline generation and
 `hedging.simulation.methods.gaussian.calibration` for its development calibration.
+The [three-experiment beta simulator](docs/beta-experiments-simulator.md) runs the
+clean / observation-shock / beta-jump Monte Carlo design as paired N/O/B paths.
 Other DGPs can deliver `hedging.simulation.SimulationOutput` to the same
 feature and supervision pipeline. The [architecture](docs/architecture.md#dependency-boundaries)
 identifies the owner and supported import path for each shared contract.

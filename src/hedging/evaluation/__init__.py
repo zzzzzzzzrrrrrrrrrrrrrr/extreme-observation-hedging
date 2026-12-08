@@ -1,5 +1,6 @@
 """Public research evaluation functions. Call with a prespecified observation grid."""
 
+from .capture import score_capture, summarize_capture
 from .coverage import expected_sessions, reconcile
 from .forecasts import evaluate_beta_forecasts
 from .inference import calendar_block_interval, family_interval
@@ -23,7 +24,9 @@ __all__ = [
     "hedge_effectiveness",
     "paired_event_losses",
     "reconcile",
+    "score_capture",
     "revision_loss_units",
     "score_revisions",
     "select_events",
+    "summarize_capture",
 ]
