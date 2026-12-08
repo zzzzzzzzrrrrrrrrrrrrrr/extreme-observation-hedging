@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .classifier import FittedClassifier, fit_classifier
+    from .gradient_boosting import GradientBoostingClassifier
     from .logistic import LogisticClassifier
     from .naive_bayes import GaussianNaiveBayes
 
@@ -12,6 +13,7 @@ __all__ = [
     "FittedClassifier",
     "LogisticClassifier",
     "GaussianNaiveBayes",
+    "GradientBoostingClassifier",
 ]
 
 
@@ -28,4 +30,8 @@ def __getattr__(name):
         from .naive_bayes import GaussianNaiveBayes
 
         return GaussianNaiveBayes
+    if name == "GradientBoostingClassifier":
+        from .gradient_boosting import GradientBoostingClassifier
+
+        return GradientBoostingClassifier
     raise AttributeError(name)
