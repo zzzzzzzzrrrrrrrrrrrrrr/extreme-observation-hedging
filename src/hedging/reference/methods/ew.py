@@ -10,7 +10,7 @@ from hedging.reference import ReferenceResult, ReferenceSpecification
 
 from .ew_math import ew_slope, finite_number, integer_count
 
-__all__ = ["ReferenceSettings", "estimate_reference"]
+__all__ = ["ReferenceSettings", "estimate_reference", "estimate_reference_dense"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,11 +35,9 @@ class ReferenceSettings:
             raise ValueError("shrinkage must be between zero and one")
 
 
-def _fit_one(rows, settings):
-    # Rows include every market session. The same mask enters both EW moments.
-    used = rows["update_applied"]
-    market = rows["market_excess"].where(used)
-    stock = rows["stock_excess"].where(used)
+def _fit_statistics(market, stock, used, settings):
+    # Series and wide DataFrames share the same session-by-session arithmetic.
+    market, stock = market.where(used), stock.where(used)
     options = dict(
         halflife=settings.half_life,
         min_periods=settings.min_observations,
@@ -69,7 +67,15 @@ def _fit_one(rows, settings):
     weight_ratio = (square_sum.pow(0.5) / weight_sum).where(used).ffill()
     beta_se = (1 - settings.shrinkage) * scale * weight_ratio * distance.pow(0.5)
     beta_se = beta_se.div(variance_x.where(variance_x > 0))
+    return alpha, beta, scale, beta_se
 
+
+def _fit_one(rows, settings):
+    # Rows include every market session. The same mask enters both EW moments.
+    used = rows["update_applied"]
+    alpha, beta, scale, beta_se = _fit_statistics(
+        rows["market_excess"], rows["stock_excess"], used, settings
+    )
     count = used.cumsum()
     state = pd.Series(
         np.select(
@@ -156,3 +162,58 @@ def estimate_reference(
         update_selection,
         next_session,
     )
+
+
+def estimate_reference_dense(
+    market: np.ndarray, stock: np.ndarray, settings: ReferenceSettings
+) -> dict[str, np.ndarray]:
+    """Batch the same EW arithmetic for fully observed complete session grids.
+
+    market[F,T] and stock[F,S,T] contain finite excess returns already available
+    at their own session closes. All pairs are selected. Every session must be
+    present and ordered; this narrow entry does not infer releases, terminal
+    policies or omitted sessions. Use estimate_reference for those semantics.
+    Each path starts empty. Returned arrays have shape [F,S,T]; warm-up estimates
+    remain NaN and update_count is cumulative, as in the keyed estimator.
+    """
+    market, stock = np.asarray(market, float), np.asarray(stock, float)
+    if (
+        market.ndim != 2
+        or stock.ndim != 3
+        or min(stock.shape) == 0
+        or market.shape != stock.shape[::2]
+        or not np.isfinite(market).all()
+        or not np.isfinite(stock).all()
+    ):
+        raise ValueError("Require finite, nonempty market[F,T] and stock[F,S,T]")
+    families, paths, sessions = stock.shape
+    x = pd.DataFrame(
+        np.broadcast_to(market[:, None], stock.shape)
+        .transpose(2, 0, 1)
+        .reshape(sessions, -1)
+    )
+    y = pd.DataFrame(stock.transpose(2, 0, 1).reshape(sessions, -1))
+    used = pd.DataFrame(True, index=x.index, columns=x.columns)
+    alpha, beta, scale, beta_se = _fit_statistics(x, y, used, settings)
+    values = {
+        "market_excess": x,
+        "stock_excess": y,
+        "alpha_before": alpha.shift(),
+        "beta_before": beta.shift(),
+        "scale_before": scale.shift(),
+        "beta_se_before": beta_se.shift(),
+        "alpha_after": alpha,
+        "beta_after": beta,
+        "scale_after": scale,
+        "residual": y - alpha.shift() - beta.shift() * x,
+        "update_applied": used,
+        "residual_selected": used,
+        "update_count": used.cumsum(),
+    }
+    return {
+        name: frame.to_numpy()
+        .reshape(sessions, families, paths)
+        .transpose(1, 2, 0)
+        .copy()
+        for name, frame in values.items()
+    }
