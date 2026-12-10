@@ -1,5 +1,6 @@
 """Causal bounded evidence, residual reversal and residual-energy change."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Integral, Real
 
@@ -14,6 +15,7 @@ __all__ = [
     "EVIDENCE_COLUMNS",
     "EvidenceSettings",
     "build_evidence_features",
+    "build_evidence_features_dense",
     "AlignmentSettings",
     "alignment_feature_columns",
     "build_alignment_features",
@@ -157,6 +159,34 @@ def build_evidence_features(
             )
         frames.append(_one(group, settings))
     return pd.concat(frames, ignore_index=True)
+
+
+def build_evidence_features_dense(
+    reference: Mapping[str, np.ndarray], settings: EvidenceSettings
+) -> np.ndarray:
+    """Apply the keyed evidence arithmetic to complete dense session grids.
+
+    Inputs have shape [family, stock, session]. NaN denotes an unavailable
+    observation, never a removed date. Output adds EVIDENCE_COLUMNS as its last
+    axis. The caller supplies already causal reference arrays on the same clock.
+    """
+    names = ("market_excess", "residual", "scale_before")
+    values = {name: np.asarray(reference[name], dtype=float) for name in names}
+    shape = values[names[0]].shape
+    if (
+        len(shape) != 3
+        or min(shape) == 0
+        or any(value.shape != shape for value in values.values())
+    ):
+        raise ValueError("Require matching nonempty family/stock/session arrays")
+    flattened = {name: value.reshape(-1, shape[-1]) for name, value in values.items()}
+    result = []
+    for position in range(shape[0] * shape[1]):
+        rows = pd.DataFrame(
+            {name: value[position] for name, value in flattened.items()}
+        ).assign(series_id=position, session=np.arange(shape[-1]))
+        result.append(_one(rows, settings)[list(EVIDENCE_COLUMNS)].to_numpy(float))
+    return np.asarray(result).reshape(*shape, len(EVIDENCE_COLUMNS))
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -289,6 +289,12 @@ repository. A clone needs its own authorized inputs and access configuration.
 
 ## Research notebooks
 
+For the whitepaper, start with
+[whitepaper-fullstack.ipynb](notebooks/whitepaper-fullstack.ipynb). It presents
+the complete fixed-simulator workflow and recomputes the five-strategy report
+comparison from frozen predictions. The [notebook guide](notebooks/README.md)
+maps every source to its purpose and explains the resume/refit inputs.
+
 Open `notebooks/synthetic-replay.ipynb` in Jupyter with the selected project
 kernel, then restart the kernel and run all cells. It uses synthetic inputs
 only and demonstrates model substitution, common-start revisions, independent
@@ -305,7 +311,9 @@ Use these consolidated research entry points:
 
 | Notebook | Purpose |
 | --- | --- |
+| [whitepaper-fullstack.ipynb](notebooks/whitepaper-fullstack.ipynb) | Main whitepaper entry: data roles, fixed simulation, nine features, HGB and ridge fitting records, calibrated probabilities, five forecasts, beta accuracy and the 2011 hedge replay. |
 | [research-main.ipynb](notebooks/research-main.ipynb) | Current fixed versus empirical-body/fixed-tail hybrid: matched generation, separate refitting with frozen home calibrations, cross-environment comparison and full-cohort 2011 development replay. Requires explicitly configured inputs and a new output directory. |
+| [research-pooling.ipynb](notebooks/research-pooling.ipynb) | Beta-stage pooling diagnostic: use related-stock information to compare shared and stock-specific beta changes on synchronized development histories. |
 | [empirical-baseline.ipynb](notebooks/empirical-baseline.ipynb) | Legacy Gaussian baseline: development calibration, simulated fitting/evaluation, and chronological hedge replay. |
 | [research-robustness.ipynb](notebooks/research-robustness.ipynb) | Recent-support sensitivity, downstream impacts, mechanism ablation, and market-distribution mismatch. |
 
@@ -334,6 +342,21 @@ and [observable GLR](src/hedging/features/methods/glr.py) supplement the already
 landed compact-nine configuration; they do not change its default predictors.
 Dense synthetic reference/features use the existing EW/causal owners.
 Alarm, probability and background diagnostics now live in `hedging.evaluation`.
+
+The optional `features.methods.peer_pooling` method selects stable positively
+correlated peers from bounded training residuals and pools observable evidence
+with fixed weights. Missing peers remain unavailable. The pooling notebook uses
+explicit `HEDGING_POOL_INPUTS`, `HEDGING_POOL_INPUT_MANIFEST`, `HEDGING_POOL_STUDY`
+and fresh `HEDGING_POOL_OUTPUT` paths. Its current beta-pooling diagnostic also
+requires `HEDGING_POOL_PREVIOUS`, the prior frozen-group screen directory.
+`features.methods.peer_beta` estimates trailing beta changes with partial pooling.
+The two HGB fits share compact9 plus own beta change/working SE; only the candidate
+receives pooled estimates and peer disagreement. Fit on2010H1, calibrate background
+exceedances on2010H2, and compare on2011. Binary labels denote an extra focal
+intervention, not historical N/O/V/B states. Endpoint beta response errors use each
+untouched counterpart, not unknown historical true beta. Neither diagnostic is a
+hedge-performance result. Its paired date-block intervals condition
+on frozen thresholds and groups; the historical background has unknown mechanisms.
 
 The baseline and robustness notebooks default to no selected section. Choose one
 section in the first configuration cell, restart the kernel, and run all cells;
