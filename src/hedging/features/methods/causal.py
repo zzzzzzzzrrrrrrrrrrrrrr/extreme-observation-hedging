@@ -140,13 +140,18 @@ def build_features(
 
 
 def build_features_dense(
-    reference: Mapping[str, np.ndarray], settings: FeatureSettings
+    reference: Mapping[str, np.ndarray],
+    settings: FeatureSettings,
+    *,
+    allow_missing: bool = False,
 ) -> np.ndarray:
     """Batch default features from dense reference arrays using the keyed arithmetic.
 
     Each input has shape [family, path, session], on a complete ordered grid.
-    Returns must be finite and every update admitted. Unavailable prior estimates
-    remain NaN. The final output axis follows FEATURE_COLUMNS; is_extreme is
+    By default returns must be finite and every update admitted. With
+    allow_missing=True, NaN stocks retain their calendar positions and their
+    update mask must match observed returns. Unavailable prior estimates remain
+    NaN. The final output axis follows FEATURE_COLUMNS; is_extreme is
     represented numerically by 0/1/NaN. Callers choose the reference producer.
     """
     columns = (
@@ -160,17 +165,19 @@ def build_features_dense(
     )
     values = {name: np.asarray(reference[name]) for name in columns}
     shape = values["market_excess"].shape
+    if not isinstance(allow_missing, bool):
+        raise ValueError("allow_missing must be a boolean")
     if (
         len(shape) != 3
         or min(shape) == 0
         or any(value.shape != shape for value in values.values())
         or any(np.isinf(value).any() for value in values.values())
-        or not all(
-            np.isfinite(values[name]).all()
-            for name in ("market_excess", "stock_excess")
-        )
+        or not np.isfinite(values["market_excess"]).all()
+        or (not allow_missing and not np.isfinite(values["stock_excess"]).all())
         or values["update_applied"].dtype != bool
-        or not values["update_applied"].all()
+        or not np.array_equal(
+            values["update_applied"], np.isfinite(values["stock_excess"])
+        )
     ):
         raise ValueError(
             "Require aligned complete dense reference arrays with all updates admitted"

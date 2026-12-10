@@ -165,17 +165,26 @@ def estimate_reference(
 
 
 def estimate_reference_dense(
-    market: np.ndarray, stock: np.ndarray, settings: ReferenceSettings
+    market: np.ndarray,
+    stock: np.ndarray,
+    settings: ReferenceSettings,
+    *,
+    allow_missing: bool = False,
 ) -> dict[str, np.ndarray]:
-    """Batch the same EW arithmetic for fully observed complete session grids.
+    """Batch the same EW arithmetic on complete session grids.
 
-    market[F,T] and stock[F,S,T] contain finite excess returns already available
-    at their own session closes. All pairs are selected. Every session must be
-    present and ordered; this narrow entry does not infer releases, terminal
-    policies or omitted sessions. Use estimate_reference for those semantics.
+    market[F,T] contains finite excess returns. stock[F,S,T] contains finite
+    returns available at their own closes; allow_missing also admits NaN stock
+    returns as unavailable pairs. Finite pairs are selected, and unavailable
+    pairs neither update the fit nor provide residuals. Calendar time still
+    advances across missing observations. Every session must be present and
+    ordered; this narrow entry does not infer releases, terminal policies or
+    omitted sessions. Use estimate_reference for those semantics.
     Each path starts empty. Returned arrays have shape [F,S,T]; warm-up estimates
     remain NaN and update_count is cumulative, as in the keyed estimator.
     """
+    if not isinstance(allow_missing, bool):
+        raise ValueError("allow_missing must be a boolean")
     market, stock = np.asarray(market, float), np.asarray(stock, float)
     if (
         market.ndim != 2
@@ -183,9 +192,13 @@ def estimate_reference_dense(
         or min(stock.shape) == 0
         or market.shape != stock.shape[::2]
         or not np.isfinite(market).all()
-        or not np.isfinite(stock).all()
+        or np.isinf(stock).any()
+        or (not allow_missing and np.isnan(stock).any())
     ):
-        raise ValueError("Require finite, nonempty market[F,T] and stock[F,S,T]")
+        raise ValueError(
+            "Require finite, nonempty market[F,T] and stock[F,S,T]; "
+            "only stock NaN is permitted with allow_missing=True"
+        )
     families, paths, sessions = stock.shape
     x = pd.DataFrame(
         np.broadcast_to(market[:, None], stock.shape)
@@ -193,7 +206,7 @@ def estimate_reference_dense(
         .reshape(sessions, -1)
     )
     y = pd.DataFrame(stock.transpose(2, 0, 1).reshape(sessions, -1))
-    used = pd.DataFrame(True, index=x.index, columns=x.columns)
+    used = np.isfinite(y)
     alpha, beta, scale, beta_se = _fit_statistics(x, y, used, settings)
     values = {
         "market_excess": x,

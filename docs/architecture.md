@@ -184,6 +184,18 @@ distinct formulas, explicit grids and observable-only inputs. Window lengths and
 predictor subsets are configurations, not separate implementations. Oracle
 diagnostics are not predictor entry points.
 
+`features/methods/peer_pooling.py` owns training-only stable peer selection and
+fixed-weight observable evidence pooling. Its historical intervention screen
+does not assign latent states to real data or replace the current classifier.
+`features/methods/peer_beta.py` adds causal fast-versus-slow beta-change estimates
+and partial pooling with a working cross-stock covariance. The active pooling
+notebook compares matched binary HGB intervention diagnostics, using
+`models/methods/state/hgb.py`; these binary outputs are not the four named state
+probabilities consumed downstream. Paired increment-response evaluation lives
+in `evaluation/pooling_beta.py`. Real historical beta and mechanisms remain unknown.
+Dense EW supports explicitly unavailable stock observations without compressing
+the calendar, and dense causal/evidence features use the existing keyed arithmetic.
+
 Alarm, probability and background statistics belong to `evaluation/alarms.py`,
 `probabilities.py` and `background.py`; paired uncertainty and summaries belong
 to `evaluation/inference.py`. The active empirical-body notebook and synthetic
